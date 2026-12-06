@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -76,6 +76,9 @@ export function BookFormScreen() {
   const [coverLoading, setCoverLoading] = useState(false);
   const [googleImgModal, setGoogleImgModal] = useState(false);
   const [pickedGoogleImg, setPickedGoogleImg] = useState<string | null>(null);
+  const [googleBookModal, setGoogleBookModal] = useState(false);
+  const [googleBookCanGoBack, setGoogleBookCanGoBack] = useState(false);
+  const googleBookWebRef = useRef<any>(null);
 
   useEffect(() => {
     getAllShelvesFlat().then(setShelves);
@@ -119,6 +122,75 @@ export function BookFormScreen() {
     } finally {
       setOnlineLoading(false);
     }
+  };
+
+  const extractBookFromWebView = () => {
+    const js = `
+      (function() {
+        var out = {};
+        function findBookLd(node) {
+          if (!node || typeof node !== 'object') return null;
+          if (Array.isArray(node)) {
+            for (var i = 0; i < node.length; i++) {
+              var found = findBookLd(node[i]);
+              if (found) return found;
+            }
+            return null;
+          }
+          var t = node['@type'];
+          var types = Array.isArray(t) ? t : [t];
+          if (types.indexOf('Book') !== -1 || types.indexOf('Product') !== -1) return node;
+          if (node['@graph']) return findBookLd(node['@graph']);
+          return null;
+        }
+        var scripts = document.querySelectorAll('script[type="application/ld+json"]');
+        for (var i = 0; i < scripts.length; i++) {
+          try {
+            var parsed = JSON.parse(scripts[i].textContent || '{}');
+            var b = findBookLd(parsed);
+            if (b) {
+              if (b.name) out.bookName = String(b.name);
+              if (b.author) {
+                var a = Array.isArray(b.author) ? b.author[0] : b.author;
+                out.author = typeof a === 'object' ? (a.name || '') : String(a);
+              }
+              if (b.publisher) {
+                var p = Array.isArray(b.publisher) ? b.publisher[0] : b.publisher;
+                out.publication = typeof p === 'object' ? (p.name || '') : String(p);
+              }
+              if (b.isbn) out.isbn = String(b.isbn).replace(/[^0-9Xx]/g, '');
+              if (b.numberOfPages) out.totalPages = String(b.numberOfPages);
+              if (b.datePublished) out.year = String(b.datePublished).slice(0, 4);
+              if (b.inLanguage) out.language = String(b.inLanguage);
+              if (b.bookFormat) out.format = String(b.bookFormat).replace('https://schema.org/', '');
+              if (b.genre) out.genre = Array.isArray(b.genre) ? String(b.genre[0]) : String(b.genre);
+              if (b.description) out.description = String(b.description);
+              if (b.image) {
+                var im = Array.isArray(b.image) ? b.image[0] : b.image;
+                out.image = typeof im === 'object' ? (im.url || '') : String(im);
+              }
+              if (b.offers) {
+                var off = Array.isArray(b.offers) ? b.offers[0] : b.offers;
+                if (off && off.price) out.price = String(off.price).replace(/[^0-9.]/g, '');
+              }
+              break;
+            }
+          } catch (e) {}
+        }
+        function meta(name) {
+          var el = document.querySelector('meta[property="' + name + '"], meta[name="' + name + '"]');
+          return el ? (el.getAttribute('content') || '') : '';
+        }
+        if (!out.bookName) out.bookName = meta('og:title') || document.title || '';
+        if (!out.description) out.description = meta('og:description') || meta('description');
+        if (!out.image) out.image = meta('og:image');
+        if (!out.author) out.author = meta('book:author') || meta('author');
+        if (!out.isbn) out.isbn = meta('book:isbn') || meta('books:isbn');
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'bookExtract', data: out }));
+      })();
+      true;
+    `;
+    googleBookWebRef.current?.injectJavaScript(js);
   };
 
   const applyOnlineBook = async (rawItem: OnlineBookResult) => {
@@ -244,18 +316,29 @@ export function BookFormScreen() {
 
   return (
     <ScrollView style={[styles.container, { backgroundColor: theme.bg }]} contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-      <TouchableOpacity
-        onPress={() => {
-          setOnlineQuery(bookName || isbn || '');
-          setOnlineModal(true);
-        }}
-        style={[styles.onlineSearchBtn, { backgroundColor: theme.primaryLight, borderColor: theme.primary }]}
-      >
-        <Ionicons name="globe-outline" size={18} color={theme.primary} />
-        <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 13 }}>
-          Search Online Book Details (Auto-Fill)
-        </Text>
-      </TouchableOpacity>
+      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
+        <TouchableOpacity
+          onPress={() => {
+            setOnlineQuery(bookName || isbn || '');
+            setOnlineModal(true);
+          }}
+          style={[styles.onlineSearchBtn, { flex: 1, marginBottom: 0, backgroundColor: theme.primaryLight, borderColor: theme.primary }]}
+        >
+          <Ionicons name="globe-outline" size={16} color={theme.primary} />
+          <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 12 }}>
+            Book Sites
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => setGoogleBookModal(true)}
+          style={[styles.onlineSearchBtn, { flex: 1, marginBottom: 0, backgroundColor: theme.card, borderColor: theme.border }]}
+        >
+          <Ionicons name="logo-google" size={16} color={theme.text} />
+          <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>
+            Google Search
+          </Text>
+        </TouchableOpacity>
+      </View>
 
       {coverImage ? (
         <Image
@@ -537,6 +620,69 @@ export function BookFormScreen() {
               }
             />
           )}
+        </View>
+      </Modal>
+
+      {/* Google Search & Auto-Fill Book Modal */}
+      <Modal visible={googleBookModal} animationType="slide">
+        <View style={[styles.container, { backgroundColor: theme.bg }]}>
+          <View style={[styles.modalHeader, { padding: 14, marginBottom: 0, backgroundColor: theme.card, borderBottomWidth: 1, borderColor: theme.border }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              {googleBookCanGoBack ? (
+                <TouchableOpacity onPress={() => googleBookWebRef.current?.goBack()}>
+                  <Ionicons name="arrow-back" size={22} color={theme.text} />
+                </TouchableOpacity>
+              ) : null}
+              <Text style={{ fontSize: 16, fontWeight: '700', color: theme.text }}>
+                Open a book page & Auto-Fill
+              </Text>
+            </View>
+            <TouchableOpacity onPress={() => setGoogleBookModal(false)}>
+              <Ionicons name="close" size={24} color={theme.text} />
+            </TouchableOpacity>
+          </View>
+
+          <GoogleWebView
+            ref={googleBookWebRef}
+            source={{
+              uri: `https://www.google.com/search?q=${encodeURIComponent(
+                `${bookName || isbn || ''} book`.trim()
+              )}`,
+            }}
+            javaScriptEnabled
+            onNavigationStateChange={(nav: any) => setGoogleBookCanGoBack(Boolean(nav.canGoBack))}
+            onMessage={(event: any) => {
+              try {
+                const msg = JSON.parse(event.nativeEvent.data);
+                if (msg.type === 'bookExtract' && msg.data) {
+                  const d = msg.data;
+                  if (d.bookName) setBookName(d.bookName);
+                  if (d.author) setAuthor(d.author);
+                  if (d.publication) setPublication(d.publication);
+                  if (d.isbn) setIsbn(d.isbn);
+                  if (d.totalPages) setTotalPages(d.totalPages);
+                  if (d.year) setYear(d.year);
+                  if (d.language) setLanguage(d.language);
+                  if (d.format) setFormat(d.format);
+                  if (d.genre) setGenre(d.genre);
+                  if (d.price) setPrice(d.price);
+                  if (d.description) setDescription(d.description);
+                  if (d.image) setCoverImage(d.image);
+                  setGoogleBookModal(false);
+                }
+              } catch {}
+            }}
+            style={{ flex: 1 }}
+          />
+
+          <View style={[styles.googlePickBar, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <TouchableOpacity
+              onPress={extractBookFromWebView}
+              style={[styles.saveBtn, { flex: 1, backgroundColor: theme.primary, paddingVertical: 12 }]}
+            >
+              <Text style={{ color: '#FFF', fontWeight: '700' }}>Auto-Fill From This Page</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </Modal>
 

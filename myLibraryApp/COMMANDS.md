@@ -66,11 +66,12 @@ eas build -p android --profile preview-empty
 1. Set `EXPO_PUBLIC_SEED_DB` in `myLibraryApp\.env` (`existing` or `empty`).
 2. Run:
 ```powershell
-cd e:\Projects\myLibrary\myLibraryApp
-npx expo prebuild --platform android --clean
-cd android
+cd e:\Projects\myLibrary\myLibraryApp\android
 .\gradlew assembleRelease
 ```
+
+*(If you run `npx expo prebuild --platform android --clean`, keep `buildStagingDirectory file("E:/rn_cxx")` and `arguments "-DCMAKE_OBJECT_PATH_MAX=120"` in `android\app\build.gradle` to avoid Windows 260-char CMake/Ninja path limits.)*
+
 APK output path:
 `myLibraryApp\android\app\build\outputs\apk\release\app-release.apk`
 
