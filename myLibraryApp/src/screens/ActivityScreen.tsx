@@ -1,0 +1,1334 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Alert,
+  FlatList,
+  Image,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { FireworksOverlay } from '../components/FireworksOverlay';
+import { useTheme } from '../context/ThemeContext';
+import { searchBooks } from '../services/bookService';
+import { addBorrow, deleteBorrow, getBorrows, markBorrowReturned, updateBorrow } from '../services/borrowService';
+import {
+  addBookNote,
+  addReadingLog,
+  deleteBookNote,
+  deleteReadingLog,
+  getBookNotes,
+  getRandomBookNote,
+  getReadingLogs,
+  getReadingStats,
+  ReadingStats,
+  setDailyPagesGoal,
+  setYearlyReadingGoal,
+  updateReadingLog,
+} from '../services/readingLogService';
+import { exportReportAsPdf } from '../services/reportService';
+import type { Book, BookNote, BorrowRecord, ReadingLogEntry } from '../types/library';
+import { QuoteCardTheme, scanTextFromBookPage, shareAestheticQuoteCard } from '../utils/quoteAndOcr';
+import { getBookCoverUri } from '../utils/mediaPaths';
+
+type ActivityTab = 'calendar' | 'timer' | 'notes' | 'borrows';
+
+const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+function formatDuration(totalSec: number): string {
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return [hrs, mins, secs].map((v) => String(v).padStart(2, '0')).join(':');
+}
+
+export function ActivityScreen() {
+  const { theme } = useTheme();
+  const [tab, setTab] = useState<ActivityTab>('calendar');
+
+  // Calendar & Logs state
+  const [monthCursor, setMonthCursor] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [logViewScope, setLogViewScope] = useState<'day' | 'month' | 'year'>('day');
+  const [logs, setLogs] = useState<ReadingLogEntry[]>([]);
+  const [yearLogs, setYearLogs] = useState<ReadingLogEntry[]>([]);
+  const [stats, setStats] = useState<ReadingStats | null>(null);
+  const [randomNote, setRandomNote] = useState<BookNote | null>(null);
+  const [notes, setNotes] = useState<BookNote[]>([]);
+  const [borrows, setBorrows] = useState<BorrowRecord[]>([]);
+
+  // Timer state
+  const [timerBook, setTimerBook] = useState<Book | null>(null);
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [startPage, setStartPage] = useState('');
+  const [endPage, setEndPage] = useState('');
+
+  // Shared modals
+  const [bookPickerMode, setBookPickerMode] = useState<'log' | 'timer' | 'note' | 'borrow' | null>(null);
+  const [bookQuery, setBookQuery] = useState('');
+  const [bookResults, setBookResults] = useState<Book[]>([]);
+
+  const [borrowModalOpen, setBorrowModalOpen] = useState(false);
+  const [editingBorrowId, setEditingBorrowId] = useState<number | null>(null);
+  const [borrowBook, setBorrowBook] = useState<Book | null>(null);
+  const [borrowBookName, setBorrowBookName] = useState('');
+  const [borrowBy, setBorrowBy] = useState('');
+  const [borrowDate, setBorrowDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [returnDate, setReturnDate] = useState('');
+  const [borrowReturned, setBorrowReturned] = useState(false);
+  const [borrowComment, setBorrowComment] = useState('');
+
+  const [logModalOpen, setLogModalOpen] = useState(false);
+  const [editingLogId, setEditingLogId] = useState<number | null>(null);
+  const [logBook, setLogBook] = useState<Book | null>(null);
+  const [logBookName, setLogBookName] = useState('');
+  const [logDate, setLogDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [logStatus, setLogStatus] = useState<'Reading' | 'Completed' | 'On Hold'>('Reading');
+  const [pagesRead, setPagesRead] = useState('');
+  const [logNotes, setLogNotes] = useState('');
+  const [logRating, setLogRating] = useState(0);
+
+  const [noteModalOpen, setNoteModalOpen] = useState(false);
+  const [noteBook, setNoteBook] = useState<Book | null>(null);
+  const [noteType, setNoteType] = useState<'quote' | 'note'>('quote');
+  const [noteContent, setNoteContent] = useState('');
+  const [notePage, setNotePage] = useState('');
+
+  const [goalModalOpen, setGoalModalOpen] = useState(false);
+  const [goalInput, setGoalInput] = useState('24');
+  const [dailyGoalInput, setDailyGoalInput] = useState('30');
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [shareNoteItem, setShareNoteItem] = useState<BookNote | null>(null);
+  const [showFireworks, setShowFireworks] = useState(false);
+
+  const monthPrefix = `${monthCursor.getFullYear()}-${String(monthCursor.getMonth() + 1).padStart(2, '0')}`;
+  const yearPrefix = String(monthCursor.getFullYear());
+
+  const loadAll = useCallback(async () => {
+    const [mLogs, yLogs, st, rnd, allNotes, br] = await Promise.all([
+      getReadingLogs(monthPrefix),
+      getReadingLogs(yearPrefix),
+      getReadingStats(),
+      getRandomBookNote(),
+      getBookNotes(),
+      getBorrows(false),
+    ]);
+    setLogs(mLogs);
+    setYearLogs(yLogs);
+    setStats(st);
+    setRandomNote(rnd);
+    setNotes(allNotes);
+    setBorrows(br);
+  }, [monthPrefix, yearPrefix]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadAll();
+    }, [loadAll])
+  );
+
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [timerRunning]);
+
+  const openBookPicker = async (mode: 'log' | 'timer' | 'note' | 'borrow') => {
+    setBookPickerMode(mode);
+    setBookQuery('');
+    const res = await searchBooks({}, 25, 0);
+    setBookResults(res.items);
+  };
+
+  const handleBookPickSearch = async (text: string) => {
+    setBookQuery(text);
+    const res = await searchBooks({ query: text }, 25, 0);
+    setBookResults(res.items);
+  };
+
+  const handleBookSelected = (book: Book) => {
+    const mode = bookPickerMode;
+    setBookPickerMode(null);
+    if (mode === 'timer') {
+      setTimerBook(book);
+      setStartPage(book.current_page ? String(book.current_page) : '0');
+    } else if (mode === 'log') {
+      setEditingLogId(null);
+      setLogBook(book);
+      setLogBookName(book.book_name);
+      setLogDate(selectedDate);
+      setLogStatus('Reading');
+      setPagesRead('');
+      setLogNotes('');
+      setLogRating(book.rating ?? 0);
+      setLogModalOpen(true);
+    } else if (mode === 'note') {
+      setNoteBook(book);
+      setNoteModalOpen(true);
+    } else if (mode === 'borrow') {
+      setEditingBorrowId(null);
+      setBorrowBook(book);
+      setBorrowBookName(book.book_name);
+      setBorrowBy('');
+      setBorrowDate(new Date().toISOString().slice(0, 10));
+      setReturnDate('');
+      setBorrowReturned(false);
+      setBorrowComment('');
+      setBorrowModalOpen(true);
+    }
+  };
+
+  const openEditBorrow = (item: BorrowRecord) => {
+    setEditingBorrowId(item.borrow_id);
+    setBorrowBook(null);
+    setBorrowBookName(item.book_name || `Book #${item.book_id}`);
+    setBorrowBy(item.borrow_by);
+    setBorrowDate(item.borrow_date?.slice(0, 10) || '');
+    setReturnDate(item.return_date?.slice(0, 10) || '');
+    setBorrowReturned(Boolean(item.is_return));
+    setBorrowComment(item.comment ?? '');
+    setBorrowModalOpen(true);
+  };
+
+  const handleSaveBorrow = async () => {
+    if (!borrowBy.trim()) {
+      Alert.alert('Required', 'Borrower name is required.');
+      return;
+    }
+    if (editingBorrowId) {
+      await updateBorrow(editingBorrowId, {
+        borrow_by: borrowBy.trim(),
+        borrow_date: borrowDate.trim() || null,
+        return_date: returnDate.trim() || null,
+        is_return: borrowReturned ? 1 : 0,
+        comment: borrowComment.trim() || null,
+      });
+    } else if (borrowBook) {
+      await addBorrow({
+        book_id: borrowBook.book_id,
+        borrow_by: borrowBy.trim(),
+        borrow_date: borrowDate.trim() || undefined,
+        return_date: returnDate.trim() || undefined,
+        comment: borrowComment.trim() || undefined,
+      });
+    }
+    setBorrowModalOpen(false);
+    setEditingBorrowId(null);
+    loadAll();
+  };
+
+  const openEditLog = (entry: ReadingLogEntry) => {
+    setEditingLogId(entry.reading_id);
+    setLogBook(null);
+    setLogBookName(entry.book_name || `Book #${entry.book_id}`);
+    setLogDate((entry.reading_date || new Date().toISOString()).slice(0, 10));
+    const st = entry.status?.toLowerCase() ?? '';
+    setLogStatus(st.includes('complet') ? 'Completed' : st.includes('hold') ? 'On Hold' : 'Reading');
+    setPagesRead(entry.pages_read ? String(entry.pages_read) : '');
+    setLogNotes(entry.notes ?? '');
+    setLogRating(entry.rating ?? 0);
+    setLogModalOpen(true);
+  };
+
+  const handleSaveLog = async () => {
+    const cleanDate = logDate.trim() || selectedDate;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      Alert.alert('Invalid Date', 'Use YYYY-MM-DD format (e.g. 2026-12-06).');
+      return;
+    }
+    if (editingLogId) {
+      await updateReadingLog(editingLogId, {
+        reading_date: cleanDate,
+        status: logStatus,
+        pages_read: parseInt(pagesRead, 10) || 0,
+        notes: logNotes.trim() || null,
+        rating: logRating,
+      });
+    } else if (logBook) {
+      await addReadingLog({
+        book_id: logBook.book_id,
+        reading_date: cleanDate,
+        status: logStatus,
+        pages_read: parseInt(pagesRead, 10) || 0,
+        notes: logNotes.trim() || undefined,
+        rating: logRating,
+      });
+    }
+    setLogModalOpen(false);
+    setEditingLogId(null);
+    setPagesRead('');
+    setLogNotes('');
+    if (logStatus === 'Completed') {
+      setShowFireworks(true);
+    }
+    loadAll();
+  };
+
+  const handleFinishTimer = async () => {
+    if (!timerBook) {
+      Alert.alert('Select Book', 'Choose a book before saving the timer session.');
+      return;
+    }
+    setTimerRunning(false);
+    const sp = parseInt(startPage, 10) || 0;
+    const ep = parseInt(endPage, 10) || sp;
+    const pages = Math.max(0, ep - sp);
+    const finished = Boolean(timerBook.total_pages && ep >= timerBook.total_pages);
+
+    await addReadingLog({
+      book_id: timerBook.book_id,
+      status: finished ? 'Completed' : 'Reading',
+      pages_read: pages,
+      duration_seconds: elapsedSec,
+      start_page: sp,
+      end_page: ep,
+    });
+
+    const mins = Math.max(1, Math.round(elapsedSec / 60));
+    const speed = elapsedSec > 60 && pages > 0 ? Math.round((pages / elapsedSec) * 3600) : 0;
+    Alert.alert(
+      'Session Saved',
+      `${pages} pages in ${mins} min${speed > 0 ? ` (${speed} pages/hr)` : ''}.`
+    );
+    setElapsedSec(0);
+    setEndPage('');
+    if (finished) setShowFireworks(true);
+    loadAll();
+  };
+
+  const handleSaveNote = async () => {
+    if (!noteBook || !noteContent.trim()) return;
+    await addBookNote({
+      book_id: noteBook.book_id,
+      note_type: noteType,
+      content: noteContent.trim(),
+      page_number: parseInt(notePage, 10) || null,
+    });
+    setNoteModalOpen(false);
+    setNoteContent('');
+    setNotePage('');
+    loadAll();
+  };
+
+  // Build calendar grid for monthCursor
+  const year = monthCursor.getFullYear();
+  const month = monthCursor.getMonth();
+  const firstDayOfWeek = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells: (number | null)[] = [
+    ...Array(firstDayOfWeek).fill(null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+  ];
+
+  const logsByDate: Record<string, ReadingLogEntry[]> = {};
+  for (const l of logs) {
+    const d = l.reading_date?.slice(0, 10);
+    if (!d) continue;
+    if (!logsByDate[d]) logsByDate[d] = [];
+    logsByDate[d].push(l);
+  }
+  const dayLogs = logsByDate[selectedDate] ?? [];
+  const displayedLogs =
+    logViewScope === 'year' ? yearLogs : logViewScope === 'month' ? logs : dayLogs;
+
+  const handleExportLogsPdf = async (scope: 'month' | 'year') => {
+    const label = scope === 'month' ? monthPrefix : String(year);
+    const data = scope === 'month' ? logs : await getReadingLogs(String(year));
+    if (data.length === 0) {
+      Alert.alert('No Data', `No reading logs found for ${label}.`);
+      return;
+    }
+    await exportReportAsPdf(
+      `Reading Log (${label})`,
+      ['Date', 'Book', 'Author', 'Status', 'Pages', 'Time (min)', 'Rating', 'Notes'],
+      data.map((l) => [
+        l.reading_date?.slice(0, 10) ?? '',
+        l.book_name ?? `Book #${l.book_id}`,
+        l.author ?? '',
+        l.status ?? '',
+        l.pages_read ?? 0,
+        l.duration_seconds ? Math.max(1, Math.round(l.duration_seconds / 60)) : 0,
+        l.rating ? `${l.rating}/5` : '',
+        l.notes ?? '',
+      ])
+    );
+  };
+
+  return (
+    <View style={[styles.container, { backgroundColor: theme.bg }]}>
+      {/* Top Tabs */}
+      <View style={[styles.tabs, { borderColor: theme.border, backgroundColor: theme.card }]}>
+        {[
+          { key: 'calendar', label: 'Calendar' },
+          { key: 'timer', label: 'Timer' },
+          { key: 'notes', label: 'Quotes' },
+          { key: 'borrows', label: 'Borrows' },
+        ].map((t) => (
+          <TouchableOpacity
+            key={t.key}
+            onPress={() => setTab(t.key as ActivityTab)}
+            style={[
+              styles.tab,
+              tab === t.key && { borderBottomColor: theme.primary, borderBottomWidth: 2 },
+            ]}
+          >
+            <Text style={{ color: tab === t.key ? theme.primary : theme.textMuted, fontWeight: '700', fontSize: 13 }}>
+              {t.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      {tab === 'calendar' ? (
+        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 90 }}>
+          {/* Reading Stats & Goal Banner */}
+          {stats ? (
+            <View style={[styles.statsCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+              <View style={styles.statsRow}>
+                <StatPill icon="flame-outline" value={`${stats.streakDays}d`} label="Streak" color={theme.warning} theme={theme} />
+                <StatPill icon="time-outline" value={`${Math.floor(stats.totalMinutes / 60)}h ${stats.totalMinutes % 60}m`} label="Read Time" color={theme.primary} theme={theme} />
+                <StatPill icon="document-text-outline" value={String(stats.totalPages)} label="Pages" color={theme.success} theme={theme} />
+                <TouchableOpacity
+                  onPress={() => {
+                    setGoalInput(String(stats.yearlyGoal));
+                    setDailyGoalInput(String(stats.dailyPagesGoal));
+                    setGoalModalOpen(true);
+                  }}
+                  style={{ alignItems: 'center', flex: 1 }}
+                >
+                  <Ionicons name="trophy-outline" size={18} color={theme.primary} />
+                  <Text style={{ color: theme.text, fontWeight: '800', fontSize: 13, marginTop: 2 }}>
+                    {stats.completedThisYear}/{stats.yearlyGoal}
+                  </Text>
+                  <Text style={{ color: theme.textMuted, fontSize: 10 }}>Year Goal</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={{ marginTop: 10 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
+                  <Text style={{ color: theme.textMuted, fontSize: 11 }}>
+                    Today: {stats.todayPages} / {stats.dailyPagesGoal} pages
+                  </Text>
+                  <Text style={{ color: theme.primary, fontSize: 11, fontWeight: '700' }}>
+                    {Math.min(100, Math.round((stats.todayPages / Math.max(1, stats.dailyPagesGoal)) * 100))}%
+                  </Text>
+                </View>
+                <View style={{ height: 5, borderRadius: 3, backgroundColor: theme.cardAlt, overflow: 'hidden' }}>
+                  <View
+                    style={{
+                      height: 5,
+                      backgroundColor: theme.success,
+                      width: `${Math.min(100, Math.round((stats.todayPages / Math.max(1, stats.dailyPagesGoal)) * 100))}%`,
+                    }}
+                  />
+                </View>
+              </View>
+            </View>
+          ) : null}
+
+          {/* Random Quote / Note Reflection */}
+          {randomNote ? (
+            <View style={[styles.quoteCard, { backgroundColor: theme.primaryLight, borderColor: theme.primary }]}>
+              <Text style={{ color: theme.primary, fontSize: 11, fontWeight: '700', marginBottom: 4 }}>
+                {randomNote.note_type === 'quote' ? 'QUOTE MEMORY' : 'NOTE MEMORY'} • {randomNote.book_name}
+              </Text>
+              <Text style={{ color: theme.text, fontSize: 13, fontStyle: 'italic' }}>
+                "{randomNote.content}"
+              </Text>
+            </View>
+          ) : null}
+
+          {/* Month Header */}
+          <View style={[styles.calCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <View style={styles.monthHeader}>
+              <TouchableOpacity
+                onPress={() => setMonthCursor(new Date(year, month - 1, 1))}
+                style={{ padding: 6 }}
+              >
+                <Ionicons name="chevron-back" size={20} color={theme.text} />
+              </TouchableOpacity>
+              <Text style={{ color: theme.text, fontWeight: '800', fontSize: 15 }}>
+                {monthCursor.toLocaleString('default', { month: 'long', year: 'numeric' })}
+              </Text>
+              <TouchableOpacity
+                onPress={() => setMonthCursor(new Date(year, month + 1, 1))}
+                style={{ padding: 6 }}
+              >
+                <Ionicons name="chevron-forward" size={20} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.weekRow}>
+              {WEEKDAYS.map((w, i) => (
+                <Text key={i} style={[styles.weekCell, { color: theme.textMuted }]}>
+                  {w}
+                </Text>
+              ))}
+            </View>
+
+            <View style={styles.calGrid}>
+              {cells.map((day, idx) => {
+                if (!day) return <View key={`empty-${idx}`} style={styles.dayCell} />;
+                const dateStr = `${monthPrefix}-${String(day).padStart(2, '0')}`;
+                const entries = logsByDate[dateStr] ?? [];
+                const uniqueEntries = entries.filter(
+                  (e, i, arr) => arr.findIndex((x) => x.book_id === e.book_id) === i
+                );
+                const isSelected = dateStr === selectedDate;
+                const stackItems = uniqueEntries.slice(0, 3);
+
+                return (
+                  <TouchableOpacity
+                    key={dateStr}
+                    onPress={() => {
+                      setSelectedDate(dateStr);
+                      setLogViewScope('day');
+                    }}
+                    style={[
+                      styles.dayCell,
+                      isSelected && { borderColor: theme.primary, borderWidth: 1.5, borderRadius: 8 },
+                    ]}
+                  >
+                    <Text style={{ color: isSelected ? theme.primary : theme.text, fontSize: 11, fontWeight: '600' }}>
+                      {day}
+                    </Text>
+                    {uniqueEntries.length === 1 ? (
+                      uniqueEntries[0].image && getBookCoverUri(uniqueEntries[0].image) ? (
+                        <Image
+                          key={`single-${uniqueEntries[0].book_id}`}
+                          source={{ uri: getBookCoverUri(uniqueEntries[0].image)! }}
+                          style={styles.calSingleThumb}
+                        />
+                      ) : (
+                        <View style={[styles.calDot, { backgroundColor: theme.primary }]} />
+                      )
+                    ) : stackItems.length > 1 ? (
+                      <View key={`${dateStr}-stack-${uniqueEntries.length}`} style={styles.calStackWrap}>
+                        {stackItems.map((entry, sIdx) => {
+                          const uri = entry.image ? getBookCoverUri(entry.image) : null;
+                          const offset = sIdx * 3;
+                          return uri ? (
+                            <Image
+                              key={entry.book_id}
+                              source={{ uri }}
+                              style={[
+                                styles.calStackThumb,
+                                {
+                                  left: offset,
+                                  top: offset,
+                                  zIndex: sIdx + 1,
+                                  borderColor: theme.card,
+                                },
+                              ]}
+                            />
+                          ) : (
+                            <View
+                              key={entry.book_id}
+                              style={[
+                                styles.calStackThumb,
+                                {
+                                  left: offset,
+                                  top: offset,
+                                  zIndex: sIdx + 1,
+                                  borderColor: theme.card,
+                                  backgroundColor: sIdx % 2 === 0 ? theme.primary : theme.warning,
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                },
+                              ]}
+                            >
+                              <Ionicons name="book" size={10} color="#FFF" />
+                            </View>
+                          );
+                        })}
+                        <View style={[styles.calCountBadge, { backgroundColor: theme.primary }]}>
+                          <Text style={styles.calCountText}>{uniqueEntries.length}</Text>
+                        </View>
+                      </View>
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Scope Toggle & Export Buttons */}
+          <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
+            <TouchableOpacity
+              onPress={() => setLogViewScope('day')}
+              style={[
+                styles.statusChip,
+                {
+                  backgroundColor: logViewScope === 'day' ? theme.primary : theme.card,
+                  borderColor: logViewScope === 'day' ? theme.primary : theme.border,
+                },
+              ]}
+            >
+              <Text style={{ color: logViewScope === 'day' ? '#FFF' : theme.text, fontSize: 11, fontWeight: '700' }}>
+                {selectedDate.slice(5)} ({dayLogs.length})
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setLogViewScope('month')}
+              style={[
+                styles.statusChip,
+                {
+                  backgroundColor: logViewScope === 'month' ? theme.primary : theme.card,
+                  borderColor: logViewScope === 'month' ? theme.primary : theme.border,
+                },
+              ]}
+            >
+              <Text style={{ color: logViewScope === 'month' ? '#FFF' : theme.text, fontSize: 11, fontWeight: '700' }}>
+                Month ({logs.length})
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setLogViewScope('year')}
+              style={[
+                styles.statusChip,
+                {
+                  backgroundColor: logViewScope === 'year' ? theme.primary : theme.card,
+                  borderColor: logViewScope === 'year' ? theme.primary : theme.border,
+                },
+              ]}
+            >
+              <Text style={{ color: logViewScope === 'year' ? '#FFF' : theme.text, fontSize: 11, fontWeight: '700' }}>
+                {year} ({yearLogs.length})
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {logViewScope === 'year' ? (
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingHorizontal: 4 }}>
+              <TouchableOpacity
+                onPress={() => setMonthCursor(new Date(year - 1, month, 1))}
+                style={[styles.smallBtn, { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border }]}
+              >
+                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>‹ {year - 1}</Text>
+              </TouchableOpacity>
+              <Text style={{ color: theme.primary, fontWeight: '800', fontSize: 14 }}>Year: {year}</Text>
+              <TouchableOpacity
+                onPress={() => setMonthCursor(new Date(year + 1, month, 1))}
+                style={[styles.smallBtn, { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border }]}
+              >
+                <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12 }}>{year + 1} ›</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+            <TouchableOpacity
+              onPress={() => handleExportLogsPdf('month')}
+              style={[styles.smallBtn, { flex: 1, backgroundColor: theme.primaryLight, alignItems: 'center' }]}
+            >
+              <Text style={{ color: theme.primary, fontSize: 12, fontWeight: '700' }}>Export Month PDF</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => handleExportLogsPdf('year')}
+              style={[styles.smallBtn, { flex: 1, backgroundColor: theme.successLight, alignItems: 'center' }]}
+            >
+              <Text style={{ color: theme.success, fontSize: 12, fontWeight: '700' }}>Export {year} PDF</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Selected Date, Month, or Year Sessions */}
+          <View style={styles.dayHeaderRow}>
+            <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }}>
+              {logViewScope === 'year'
+                ? `Logs in ${year} (${displayedLogs.length})`
+                : logViewScope === 'month'
+                  ? `Logs in ${monthPrefix} (${displayedLogs.length})`
+                  : `Logs on ${selectedDate} (${displayedLogs.length})`}
+            </Text>
+            <TouchableOpacity
+              onPress={() => openBookPicker('log')}
+              style={[styles.smallBtn, { backgroundColor: theme.primary }]}
+            >
+              <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>+ Log</Text>
+            </TouchableOpacity>
+          </View>
+
+          {displayedLogs.map((item) => {
+            const coverUri = item.image ? getBookCoverUri(item.image) : null;
+            return (
+              <View key={item.reading_id} style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                {coverUri ? (
+                  <Image
+                    source={{ uri: coverUri }}
+                    style={[styles.logThumb, { backgroundColor: theme.cardAlt }]}
+                  />
+                ) : (
+                  <View style={[styles.logThumb, { backgroundColor: theme.primaryLight, alignItems: 'center', justifyContent: 'center' }]}>
+                    <Ionicons name="book-outline" size={20} color={theme.primary} />
+                  </View>
+                )}
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.title, { color: theme.text }]}>{item.book_name || `Book #${item.book_id}`}</Text>
+                  <Text style={[styles.meta, { color: theme.textMuted }]}>
+                    {item.status} • {item.reading_date?.slice(0, 10)}
+                    {item.pages_read > 0 ? ` • ${item.pages_read} pages` : ''}
+                    {item.duration_seconds > 0 ? ` • ${Math.max(1, Math.round(item.duration_seconds / 60))} min` : ''}
+                  </Text>
+                  {item.notes ? <Text style={[styles.meta, { color: theme.text }]}>{item.notes}</Text> : null}
+                  {item.status?.toLowerCase().includes('complet') || (item.rating ?? 0) > 0 ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 4 }}>
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <Ionicons
+                          key={star}
+                          name={(item.rating ?? 0) >= star ? 'star' : 'star-outline'}
+                          size={13}
+                          color={theme.warning}
+                        />
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+                <TouchableOpacity onPress={() => openEditLog(item)} style={{ padding: 4 }}>
+                  <Ionicons name="create-outline" size={18} color={theme.primary} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={async () => {
+                    setLogs((prev) => prev.filter((l) => l.reading_id !== item.reading_id));
+                    await deleteReadingLog(item.reading_id);
+                    await loadAll();
+                  }}
+                  style={{ padding: 4 }}
+                >
+                  <Ionicons name="trash-outline" size={18} color={theme.danger} />
+                </TouchableOpacity>
+              </View>
+            );
+          })}
+        </ScrollView>
+      ) : null}
+
+      {tab === 'timer' ? (
+        <ScrollView contentContainerStyle={{ padding: 18 }}>
+          <View style={[styles.timerCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <TouchableOpacity
+              onPress={() => openBookPicker('timer')}
+              style={[styles.selectBookBtn, { backgroundColor: theme.primaryLight, borderColor: theme.primary }]}
+            >
+              <Ionicons name="book-outline" size={18} color={theme.primary} />
+              <Text style={{ color: theme.primary, fontWeight: '700', flex: 1 }} numberOfLines={1}>
+                {timerBook ? timerBook.book_name : 'Tap to Select Book'}
+              </Text>
+            </TouchableOpacity>
+
+            <Text style={[styles.clockText, { color: theme.text }]}>{formatDuration(elapsedSec)}</Text>
+
+            <View style={{ flexDirection: 'row', gap: 12, marginTop: 12 }}>
+              <TouchableOpacity
+                onPress={() => setTimerRunning((r) => !r)}
+                style={[styles.saveBtn, { flex: 1, backgroundColor: timerRunning ? theme.warning : theme.primary }]}
+              >
+                <Text style={{ color: '#FFF', fontWeight: '700' }}>
+                  {timerRunning ? 'Pause' : elapsedSec > 0 ? 'Resume' : 'Start Reading'}
+                </Text>
+              </TouchableOpacity>
+              {elapsedSec > 0 ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    setTimerRunning(false);
+                    setElapsedSec(0);
+                  }}
+                  style={[styles.outlineBtn, { borderColor: theme.danger }]}
+                >
+                  <Text style={{ color: theme.danger, fontWeight: '700' }}>Reset</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.label, { color: theme.textMuted }]}>Start Page</Text>
+                <TextInput
+                  value={startPage}
+                  onChangeText={setStartPage}
+                  keyboardType="numeric"
+                  placeholder="0"
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.label, { color: theme.textMuted }]}>End Page</Text>
+                <TextInput
+                  value={endPage}
+                  onChangeText={setEndPage}
+                  keyboardType="numeric"
+                  placeholder="e.g. 42"
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                />
+              </View>
+            </View>
+
+            <TouchableOpacity
+              onPress={handleFinishTimer}
+              style={[styles.saveBtn, { backgroundColor: theme.success, marginTop: 16 }]}
+            >
+              <Text style={{ color: '#FFF', fontWeight: '700' }}>Finish & Save Session</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      ) : null}
+
+      {tab === 'notes' ? (
+        <>
+          <FlatList
+            data={notes}
+            keyExtractor={(item) => String(item.note_id)}
+            contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
+            renderItem={({ item }) => (
+              <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                    <View
+                      style={[
+                        styles.pill,
+                        { backgroundColor: item.note_type === 'quote' ? theme.primaryLight : theme.cardAlt },
+                      ]}
+                    >
+                      <Text style={{ color: item.note_type === 'quote' ? theme.primary : theme.textMuted, fontSize: 10, fontWeight: '700' }}>
+                        {item.note_type.toUpperCase()}
+                      </Text>
+                    </View>
+                    {item.page_number ? (
+                      <Text style={{ color: theme.textMuted, fontSize: 11 }}>p. {item.page_number}</Text>
+                    ) : null}
+                  </View>
+                  <Text style={{ color: theme.text, fontSize: 13 }}>{item.content}</Text>
+                  <Text style={{ color: theme.textMuted, fontSize: 11, marginTop: 4 }}>{item.book_name}</Text>
+                </View>
+                <TouchableOpacity onPress={() => setShareNoteItem(item)} style={{ padding: 4 }}>
+                  <Ionicons name="share-social-outline" size={18} color={theme.primary} />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => deleteBookNote(item.note_id).then(loadAll)} style={{ padding: 4 }}>
+                  <Ionicons name="trash-outline" size={18} color={theme.danger} />
+                </TouchableOpacity>
+              </View>
+            )}
+            ListEmptyComponent={
+              <Text style={{ color: theme.textMuted, textAlign: 'center', marginTop: 40 }}>
+                Save your favorite quotes and reading notes here.
+              </Text>
+            }
+          />
+          <TouchableOpacity onPress={() => openBookPicker('note')} style={[styles.fab, { backgroundColor: theme.primary }]}>
+            <Ionicons name="add" size={28} color="#FFF" />
+          </TouchableOpacity>
+        </>
+      ) : null}
+
+      {tab === 'borrows' ? (
+        <>
+          <FlatList
+            data={borrows}
+            keyExtractor={(item) => String(item.borrow_id)}
+            contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
+            renderItem={({ item }) => (
+              <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.title, { color: theme.text }]}>{item.book_name || `Book #${item.book_id}`}</Text>
+                  <Text style={[styles.meta, { color: theme.textMuted }]}>
+                    Borrowed by: {item.borrow_by} • {item.borrow_date?.slice(0, 10) || ''}
+                  </Text>
+                  {item.comment ? <Text style={[styles.meta, { color: theme.textMuted }]}>{item.comment}</Text> : null}
+                </View>
+                {item.is_return ? (
+                  <View style={[styles.pill, { backgroundColor: theme.successLight }]}>
+                    <Text style={{ color: theme.success, fontSize: 11, fontWeight: '700' }}>Returned</Text>
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    onPress={() => markBorrowReturned(item.borrow_id).then(loadAll)}
+                    style={[styles.pill, { backgroundColor: theme.primary }]}
+                  >
+                    <Text style={{ color: '#FFF', fontSize: 11, fontWeight: '700' }}>Return</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity onPress={() => openEditBorrow(item)} style={{ padding: 4 }}>
+                  <Ionicons name="create-outline" size={18} color={theme.primary} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() =>
+                    Alert.alert('Delete Record', 'Remove this borrow record?', [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Delete',
+                        style: 'destructive',
+                        onPress: () => deleteBorrow(item.borrow_id).then(loadAll),
+                      },
+                    ])
+                  }
+                  style={{ padding: 4 }}
+                >
+                  <Ionicons name="trash-outline" size={18} color={theme.danger} />
+                </TouchableOpacity>
+              </View>
+            )}
+            ListEmptyComponent={
+              <Text style={{ color: theme.textMuted, textAlign: 'center', marginTop: 40 }}>No borrow records.</Text>
+            }
+          />
+          <TouchableOpacity onPress={() => openBookPicker('borrow')} style={[styles.fab, { backgroundColor: theme.primary }]}>
+            <Ionicons name="add" size={28} color="#FFF" />
+          </TouchableOpacity>
+        </>
+      ) : null}
+
+      {/* Shared Book Picker Modal */}
+      <Modal visible={bookPickerMode !== null} animationType="slide">
+        <View style={[styles.container, { backgroundColor: theme.bg, padding: 16 }]}>
+          <View style={styles.modalHeader}>
+            <Text style={{ fontSize: 18, fontWeight: '700', color: theme.text }}>Select Book</Text>
+            <TouchableOpacity onPress={() => setBookPickerMode(null)}>
+              <Ionicons name="close" size={24} color={theme.text} />
+            </TouchableOpacity>
+          </View>
+          <TextInput
+            value={bookQuery}
+            onChangeText={handleBookPickSearch}
+            placeholder="Search book..."
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, { backgroundColor: theme.card, color: theme.text, borderColor: theme.border, marginBottom: 8 }]}
+          />
+          <FlatList
+            data={bookResults}
+            keyExtractor={(item) => String(item.book_id)}
+            renderItem={({ item }) => (
+              <TouchableOpacity
+                onPress={() => handleBookSelected(item)}
+                style={[styles.bookPickRow, { borderColor: theme.border }]}
+              >
+                <Text style={{ color: theme.text, fontWeight: '600' }}>{item.book_name}</Text>
+                <Text style={{ color: theme.textMuted, fontSize: 12 }}>{item.author || 'Unknown Author'}</Text>
+              </TouchableOpacity>
+            )}
+          />
+        </View>
+      </Modal>
+
+      {/* Log Reading Modal */}
+      <Modal visible={logModalOpen} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.title, { color: theme.text, marginBottom: 10 }]}>
+              {editingLogId ? 'Edit Log: ' : 'Log: '}{logBookName}
+            </Text>
+            <View style={styles.statusRow}>
+              {(['Reading', 'Completed', 'On Hold'] as const).map((st) => {
+                const active = logStatus === st;
+                return (
+                  <TouchableOpacity
+                    key={st}
+                    onPress={() => setLogStatus(st)}
+                    style={[
+                      styles.statusChip,
+                      { backgroundColor: active ? theme.primary : theme.cardAlt, borderColor: active ? theme.primary : theme.border },
+                    ]}
+                  >
+                    <Text style={{ color: active ? '#FFF' : theme.text, fontWeight: '600', fontSize: 12 }}>{st}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <Text style={[styles.label, { color: theme.textMuted }]}>Date (YYYY-MM-DD)</Text>
+            <TextInput
+              value={logDate}
+              onChangeText={setLogDate}
+              placeholder="YYYY-MM-DD"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text, borderColor: theme.border, marginBottom: 10 }]}
+            />
+            {logStatus === 'Completed' ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 }}>
+                <Text style={{ color: theme.textMuted, fontSize: 12, marginRight: 4 }}>Rating:</Text>
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <TouchableOpacity key={star} onPress={() => setLogRating(star)}>
+                    <Ionicons
+                      name={logRating >= star ? 'star' : 'star-outline'}
+                      size={22}
+                      color={theme.warning}
+                    />
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : null}
+            <TextInput
+              value={pagesRead}
+              onChangeText={setPagesRead}
+              keyboardType="numeric"
+              placeholder="Pages read"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text, borderColor: theme.border, marginBottom: 10 }]}
+            />
+            <TextInput
+              value={logNotes}
+              onChangeText={setLogNotes}
+              multiline
+              placeholder="Notes (optional)"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text, borderColor: theme.border, minHeight: 70, marginBottom: 14 }]}
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12 }}>
+              <TouchableOpacity onPress={() => setLogModalOpen(false)} style={{ padding: 10 }}>
+                <Text style={{ color: theme.textMuted }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={handleSaveLog} style={[styles.smallBtn, { backgroundColor: theme.primary, paddingHorizontal: 18 }]}>
+                <Text style={{ color: '#FFF', fontWeight: '700' }}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Add Quote / Note Modal */}
+      <Modal visible={noteModalOpen} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.title, { color: theme.text, marginBottom: 10 }]}>
+              {noteBook?.book_name}
+            </Text>
+            <View style={styles.statusRow}>
+              {(['quote', 'note'] as const).map((t) => {
+                const active = noteType === t;
+                return (
+                  <TouchableOpacity
+                    key={t}
+                    onPress={() => setNoteType(t)}
+                    style={[
+                      styles.statusChip,
+                      { backgroundColor: active ? theme.primary : theme.cardAlt, borderColor: active ? theme.primary : theme.border },
+                    ]}
+                  >
+                    <Text style={{ color: active ? '#FFF' : theme.text, fontWeight: '600', fontSize: 12 }}>
+                      {t === 'quote' ? 'Quote' : 'Note'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <TextInput
+              value={notePage}
+              onChangeText={setNotePage}
+              keyboardType="numeric"
+              placeholder="Page number (optional)"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text, borderColor: theme.border, marginBottom: 10 }]}
+            />
+            <TouchableOpacity
+              disabled={ocrLoading}
+              onPress={async () => {
+                try {
+                  setOcrLoading(true);
+                  const scanned = await scanTextFromBookPage();
+                  if (scanned) setNoteContent((prev) => (prev ? `${prev}\n${scanned}` : scanned));
+                } catch (e: any) {
+                  Alert.alert('OCR Scan', e?.message ?? 'Failed to scan text.');
+                } finally {
+                  setOcrLoading(false);
+                }
+              }}
+              style={[styles.selectBookBtn, { backgroundColor: theme.primaryLight, borderColor: theme.primary, marginBottom: 10 }]}
+            >
+              <Ionicons name="camera-outline" size={18} color={theme.primary} />
+              <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 12 }}>
+                {ocrLoading ? 'Scanning page text...' : 'Scan Physical Book Page (OCR)'}
+              </Text>
+            </TouchableOpacity>
+            <TextInput
+              value={noteContent}
+              onChangeText={setNoteContent}
+              multiline
+              placeholder="Write quote or note..."
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text, borderColor: theme.border, minHeight: 90, marginBottom: 14 }]}
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12 }}>
+              <TouchableOpacity onPress={() => setNoteModalOpen(false)} style={{ padding: 10 }}>
+                <Text style={{ color: theme.textMuted }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={handleSaveNote} style={[styles.smallBtn, { backgroundColor: theme.primary, paddingHorizontal: 18 }]}>
+                <Text style={{ color: '#FFF', fontWeight: '700' }}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Add / Edit Borrow Modal */}
+      <Modal visible={borrowModalOpen} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.title, { color: theme.text, marginBottom: 10 }]}>
+              {editingBorrowId ? 'Edit Borrow: ' : 'Lend: '}{borrowBookName}
+            </Text>
+            <Text style={[styles.label, { color: theme.textMuted }]}>Borrower Name *</Text>
+            <TextInput
+              value={borrowBy}
+              onChangeText={setBorrowBy}
+              placeholder="Who borrowed it?"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text, borderColor: theme.border, marginBottom: 10 }]}
+            />
+            <View style={{ flexDirection: 'row', gap: 10, marginBottom: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.label, { color: theme.textMuted }]}>Borrow Date</Text>
+                <TextInput
+                  value={borrowDate}
+                  onChangeText={setBorrowDate}
+                  placeholder="YYYY-MM-DD"
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.label, { color: theme.textMuted }]}>Return Date</Text>
+                <TextInput
+                  value={returnDate}
+                  onChangeText={setReturnDate}
+                  placeholder="YYYY-MM-DD"
+                  placeholderTextColor={theme.textMuted}
+                  style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                />
+              </View>
+            </View>
+            {editingBorrowId ? (
+              <View style={[styles.statusRow, { marginBottom: 10 }]}>
+                <TouchableOpacity
+                  onPress={() => setBorrowReturned(false)}
+                  style={[
+                    styles.statusChip,
+                    { backgroundColor: !borrowReturned ? theme.primary : theme.cardAlt, borderColor: !borrowReturned ? theme.primary : theme.border },
+                  ]}
+                >
+                  <Text style={{ color: !borrowReturned ? '#FFF' : theme.text, fontWeight: '600', fontSize: 12 }}>Active</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => setBorrowReturned(true)}
+                  style={[
+                    styles.statusChip,
+                    { backgroundColor: borrowReturned ? theme.success : theme.cardAlt, borderColor: borrowReturned ? theme.success : theme.border },
+                  ]}
+                >
+                  <Text style={{ color: borrowReturned ? '#FFF' : theme.text, fontWeight: '600', fontSize: 12 }}>Returned</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+            <TextInput
+              value={borrowComment}
+              onChangeText={setBorrowComment}
+              multiline
+              placeholder="Comment / note (optional)"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text, borderColor: theme.border, minHeight: 64, marginBottom: 14 }]}
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12 }}>
+              <TouchableOpacity onPress={() => setBorrowModalOpen(false)} style={{ padding: 10 }}>
+                <Text style={{ color: theme.textMuted }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={handleSaveBorrow} style={[styles.smallBtn, { backgroundColor: theme.primary, paddingHorizontal: 18 }]}>
+                <Text style={{ color: '#FFF', fontWeight: '700' }}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Quote Share Theme Modal */}
+      <Modal visible={shareNoteItem !== null} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.title, { color: theme.text, marginBottom: 10 }]}>Share Quote Card</Text>
+            <Text style={{ color: theme.textMuted, fontSize: 12, marginBottom: 12 }} numberOfLines={3}>
+              "{shareNoteItem?.content}"
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {(
+                [
+                  { key: 'indigo', label: 'Royal Indigo', bg: '#4F46E5', fg: '#FFF' },
+                  { key: 'paper', label: 'Warm Paper', bg: '#F5ECD7', fg: '#292524' },
+                  { key: 'slate', label: 'Midnight', bg: '#0F172A', fg: '#F8FAFC' },
+                  { key: 'emerald', label: 'Emerald', bg: '#065F46', fg: '#ECFDF5' },
+                ] as { key: QuoteCardTheme; label: string; bg: string; fg: string }[]
+              ).map((t) => (
+                <TouchableOpacity
+                  key={t.key}
+                  onPress={async () => {
+                    if (!shareNoteItem) return;
+                    const item = shareNoteItem;
+                    setShareNoteItem(null);
+                    await shareAestheticQuoteCard(
+                      item.content,
+                      item.book_name || 'My Library',
+                      item.author,
+                      t.key
+                    );
+                  }}
+                  style={{
+                    width: '48%',
+                    backgroundColor: t.bg,
+                    paddingVertical: 14,
+                    borderRadius: 10,
+                    alignItems: 'center',
+                  }}
+                >
+                  <Text style={{ color: t.fg, fontWeight: '700', fontSize: 12 }}>{t.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TouchableOpacity onPress={() => setShareNoteItem(null)} style={{ marginTop: 14, alignItems: 'center' }}>
+              <Text style={{ color: theme.textMuted }}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Yearly & Daily Goal Modal */}
+      <Modal visible={goalModalOpen} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.title, { color: theme.text, marginBottom: 10 }]}>Reading Goals</Text>
+            <Text style={[styles.label, { color: theme.textMuted }]}>Yearly Book Goal</Text>
+            <TextInput
+              value={goalInput}
+              onChangeText={setGoalInput}
+              keyboardType="numeric"
+              style={[styles.input, { color: theme.text, borderColor: theme.border, marginBottom: 10 }]}
+            />
+            <Text style={[styles.label, { color: theme.textMuted }]}>Daily Pages Goal</Text>
+            <TextInput
+              value={dailyGoalInput}
+              onChangeText={setDailyGoalInput}
+              keyboardType="numeric"
+              style={[styles.input, { color: theme.text, borderColor: theme.border, marginBottom: 14 }]}
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12 }}>
+              <TouchableOpacity onPress={() => setGoalModalOpen(false)} style={{ padding: 10 }}>
+                <Text style={{ color: theme.textMuted }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={async () => {
+                  const g = parseInt(goalInput, 10);
+                  const dg = parseInt(dailyGoalInput, 10);
+                  if (g > 0) await setYearlyReadingGoal(g);
+                  if (dg > 0) await setDailyPagesGoal(dg);
+                  setGoalModalOpen(false);
+                  loadAll();
+                }}
+                style={[styles.smallBtn, { backgroundColor: theme.primary, paddingHorizontal: 18 }]}
+              >
+                <Text style={{ color: '#FFF', fontWeight: '700' }}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+      <FireworksOverlay visible={showFireworks} onFinish={() => setShowFireworks(false)} />
+    </View>
+  );
+}
+
+function StatPill({ icon, value, label, color, theme }: any) {
+  return (
+    <View style={{ alignItems: 'center', flex: 1 }}>
+      <Ionicons name={icon} size={18} color={color} />
+      <Text style={{ color: theme.text, fontWeight: '800', fontSize: 13, marginTop: 2 }}>{value}</Text>
+      <Text style={{ color: theme.textMuted, fontSize: 10 }}>{label}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  tabs: { flexDirection: 'row', borderBottomWidth: 1 },
+  tab: { flex: 1, alignItems: 'center', paddingVertical: 12 },
+  statsCard: { borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 10 },
+  statsRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  quoteCard: { borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 10 },
+  calCard: { borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 12 },
+  monthHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  weekRow: { flexDirection: 'row', marginBottom: 4 },
+  weekCell: { flex: 1, textAlign: 'center', fontSize: 11, fontWeight: '700' },
+  calGrid: { flexDirection: 'row', flexWrap: 'wrap' },
+  dayCell: { width: '14.28%', height: 56, alignItems: 'center', justifyContent: 'flex-start', paddingTop: 3 },
+  calSingleThumb: { width: 20, height: 26, borderRadius: 3, marginTop: 2 },
+  calDot: { width: 7, height: 7, borderRadius: 4, marginTop: 6 },
+  calStackWrap: { width: 28, height: 34, marginTop: 2, position: 'relative' },
+  calStackThumb: {
+    position: 'absolute',
+    width: 20,
+    height: 26,
+    borderRadius: 3,
+    borderWidth: 1,
+  },
+  calCountBadge: {
+    position: 'absolute',
+    right: -4,
+    bottom: -2,
+    minWidth: 14,
+    height: 14,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+    zIndex: 10,
+  },
+  calCountText: { color: '#FFF', fontSize: 9, fontWeight: '800' },
+  dayHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  smallBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8 },
+  card: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 10,
+  },
+  title: { fontSize: 14, fontWeight: '700' },
+  logThumb: { width: 38, height: 50, borderRadius: 6 },
+  meta: { fontSize: 12, marginTop: 2 },
+  pill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
+  timerCard: { borderWidth: 1, borderRadius: 14, padding: 16 },
+  selectBookBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  clockText: { fontSize: 44, fontWeight: '800', textAlign: 'center', marginTop: 20 },
+  outlineBtn: { paddingHorizontal: 16, paddingVertical: 12, borderRadius: 10, borderWidth: 1, justifyContent: 'center' },
+  fab: {
+    position: 'absolute',
+    right: 18,
+    bottom: 20,
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 4,
+  },
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 },
+  modalCard: { borderRadius: 14, padding: 18 },
+  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10 },
+  bookPickRow: { paddingVertical: 12, borderBottomWidth: 1 },
+  label: { fontSize: 12, fontWeight: '600', marginBottom: 6 },
+  statusRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  statusChip: { flex: 1, paddingVertical: 9, borderRadius: 8, borderWidth: 1, alignItems: 'center' },
+  saveBtn: { paddingVertical: 13, borderRadius: 10, alignItems: 'center' },
+});

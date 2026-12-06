@@ -1,0 +1,495 @@
+import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
+import React, { useRef, useState } from 'react';
+import {
+  Alert,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { DB_CONFIG } from '../config/dbConfig';
+import { useTheme } from '../context/ThemeContext';
+import { clearAllData } from '../db/database';
+import { createFullBackupZip, restoreBackupArchive } from '../utils/backupArchive';
+import {
+  bulkImportMediaFolder,
+  ImportControl,
+  importImagesFromGitHub,
+  ImportResult,
+} from '../utils/mediaPaths';
+import { importPostgresSqlDump } from '../utils/pgSqlImport';
+
+export function SettingsScreen() {
+  const { theme, isDark, toggleTheme } = useTheme();
+  const [busy, setBusy] = useState(false);
+  const [progressText, setProgressText] = useState('');
+  const [canCancelImport, setCanCancelImport] = useState(false);
+  const importControlRef = useRef<ImportControl>({ cancelled: false });
+  const [includeSoftCopiesInBackup, setIncludeSoftCopiesInBackup] = useState(false);
+
+  const [ghModalOpen, setGhModalOpen] = useState(false);
+  const [ghKind, setGhKind] = useState<'bookImages' | 'authorImage' | 'epubs'>('bookImages');
+  const [ghRepo, setGhRepo] = useState('');
+  const [ghPath, setGhPath] = useState('libraryui/public/assets/bookImages');
+  const [ghBranch, setGhBranch] = useState('main');
+  const [sqlModalOpen, setSqlModalOpen] = useState(false);
+  const [sqlDriveUrl, setSqlDriveUrl] = useState('');
+
+  const handleExportBackup = async () => {
+    try {
+      setBusy(true);
+      const { uri, imageCount, softCopyCount } = await createFullBackupZip(
+        includeSoftCopiesInBackup,
+        setProgressText
+      );
+      await Sharing.shareAsync(uri, {
+        mimeType: 'application/zip',
+        dialogTitle: 'Export Full Library Backup (.zip)',
+      });
+      Alert.alert(
+        'Backup Ready',
+        `Exported database + ${imageCount} images${softCopyCount > 0 ? ` + ${softCopyCount} soft copies` : ''}.`
+      );
+    } catch (e: any) {
+      Alert.alert('Backup Error', e?.message ?? 'Failed to export backup.');
+    } finally {
+      setBusy(false);
+      setProgressText('');
+    }
+  };
+
+  const handleRestoreBackup = async () => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: ['application/zip', 'application/json', '*/*'],
+      });
+      if (res.canceled || !res.assets?.length) return;
+      setBusy(true);
+      const asset = res.assets[0];
+      const { restoredImages, restoredBooks } = await restoreBackupArchive(
+        asset.uri,
+        asset.name,
+        setProgressText
+      );
+      Alert.alert(
+        'Restored',
+        `Database restored${restoredImages > 0 ? `, ${restoredImages} images` : ''}${restoredBooks > 0 ? `, ${restoredBooks} soft copies` : ''}.`
+      );
+    } catch (e: any) {
+      Alert.alert('Restore Error', e?.message ?? 'Invalid backup file.');
+    } finally {
+      setBusy(false);
+      setProgressText('');
+    }
+  };
+
+  const handleImportSqlFromPicker = async () => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: '*/*',
+        copyToCacheDirectory: true,
+      });
+      if (res.canceled || !res.assets?.length) return;
+      const asset = res.assets[0];
+      setSqlModalOpen(false);
+      setBusy(true);
+      setProgressText(`Importing ${asset.name}...`);
+      const counts = await importPostgresSqlDump(asset.uri, false);
+      Alert.alert(
+        'SQL Import Complete',
+        `Imported ${counts.books} books, ${counts.shelves} shelves, ${counts.borrows} borrows, ${counts.logs} reading logs.`
+      );
+    } catch (e: any) {
+      Alert.alert('SQL Import Error', e?.message ?? 'Could not parse .sql file.');
+    } finally {
+      setBusy(false);
+      setProgressText('');
+    }
+  };
+
+  const handleImportSqlFromDriveLink = async () => {
+    if (!sqlDriveUrl.trim()) {
+      Alert.alert('Required', 'Paste a Google Drive share link or direct .sql URL.');
+      return;
+    }
+    try {
+      setSqlModalOpen(false);
+      setBusy(true);
+      setProgressText('Downloading .sql dump from Google Drive...');
+      const counts = await importPostgresSqlDump(sqlDriveUrl.trim(), false);
+      setSqlDriveUrl('');
+      Alert.alert(
+        'SQL Import Complete',
+        `Imported ${counts.books} books, ${counts.shelves} shelves, ${counts.borrows} borrows, ${counts.logs} reading logs.`
+      );
+    } catch (e: any) {
+      Alert.alert('SQL Import Error', e?.message ?? 'Make sure the Drive link is set to "Anyone with the link".');
+    } finally {
+      setBusy(false);
+      setProgressText('');
+    }
+  };
+
+  const handleClearDb = () => {
+    Alert.alert('Clear Database', 'Delete all books, shelves, borrows, and logs?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Clear All',
+        style: 'destructive',
+        onPress: async () => {
+          await clearAllData();
+          Alert.alert('Cleared', 'Database is now empty.');
+        },
+      },
+    ]);
+  };
+
+  const openGitHubModal = (kind: 'bookImages' | 'authorImage' | 'epubs') => {
+    setGhKind(kind);
+    setGhPath(
+      kind === 'bookImages'
+        ? 'libraryui/public/assets/bookImages'
+        : kind === 'authorImage'
+          ? 'libraryui/public/assets/authorImage'
+          : 'libraryui/public/assets/epubs'
+    );
+    setGhModalOpen(true);
+  };
+
+  const formatImportAlert = (res: ImportResult, label: string) => {
+    const prefix = res.cancelled ? 'Cancelled' : 'Done';
+    const parts = [`${res.imported} imported`, `${res.skipped} skipped (already exists)`];
+    if (res.matchedBooks > 0) parts.push(`${res.matchedBooks} matched to books`);
+    Alert.alert(`${prefix} (${label})`, parts.join(', '));
+  };
+
+  const runGitHubImport = async () => {
+    if (!ghRepo.trim()) {
+      Alert.alert('Required', 'Enter GitHub repo (e.g. username/myLibrary) or full folder URL.');
+      return;
+    }
+    try {
+      setBusy(true);
+      setCanCancelImport(true);
+      importControlRef.current = { cancelled: false };
+      setGhModalOpen(false);
+      setProgressText('Fetching file list from GitHub...');
+      const res = await importImagesFromGitHub(
+        ghRepo,
+        ghPath,
+        ghKind,
+        ghBranch,
+        (done, total, skipped) =>
+          setProgressText(
+            ghKind === 'epubs'
+              ? `Downloading soft copies: ${done}/${total} (${skipped} skipped)`
+              : `Compressing to WebP: ${done}/${total} (${skipped} skipped)`
+          ),
+        importControlRef.current
+      );
+      formatImportAlert(res, ghKind);
+    } catch (e: any) {
+      Alert.alert('GitHub Import Error', e?.message ?? 'Failed to import from GitHub.');
+    } finally {
+      setBusy(false);
+      setCanCancelImport(false);
+      setProgressText('');
+    }
+  };
+
+  const runFolderImport = async (kind: 'bookImages' | 'authorImage' | 'epubs') => {
+    try {
+      setBusy(true);
+      setCanCancelImport(true);
+      importControlRef.current = { cancelled: false };
+      const res = await bulkImportMediaFolder(
+        kind,
+        (d, t, skipped) =>
+          setProgressText(`Importing ${kind}: ${d}/${t} (${skipped} skipped)`),
+        importControlRef.current
+      );
+      formatImportAlert(res, kind);
+    } catch (e: any) {
+      Alert.alert('Import Error', e?.message ?? 'Failed');
+    } finally {
+      setBusy(false);
+      setCanCancelImport(false);
+      setProgressText('');
+    }
+  };
+
+  return (
+    <ScrollView style={[styles.container, { backgroundColor: theme.bg }]} contentContainerStyle={{ padding: 16 }}>
+      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+        <View style={styles.row}>
+          <View>
+            <Text style={[styles.title, { color: theme.text }]}>Dark Mode</Text>
+            <Text style={[styles.sub, { color: theme.textMuted }]}>Switch app appearance</Text>
+          </View>
+          <Switch value={isDark} onValueChange={toggleTheme} />
+        </View>
+      </View>
+
+      {progressText ? (
+        <View style={[styles.card, { backgroundColor: theme.primaryLight, borderColor: theme.primary }]}>
+          <Text style={{ color: theme.primary, fontWeight: '700', textAlign: 'center' }}>{progressText}</Text>
+          {canCancelImport ? (
+            <TouchableOpacity
+              onPress={() => {
+                importControlRef.current.cancelled = true;
+                setProgressText('Cancelling...');
+              }}
+              style={[styles.outlineBtn, { borderColor: theme.danger, marginTop: 10 }]}
+            >
+              <Ionicons name="close-circle-outline" size={18} color={theme.danger} />
+              <Text style={{ color: theme.danger, fontWeight: '700' }}>Cancel Import</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
+
+      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+        <Text style={[styles.section, { color: theme.text }]}>Import Covers & Soft Copies (Auto WebP)</Text>
+        <Text style={[styles.sub, { color: theme.textMuted, marginBottom: 10 }]}>
+          Images imported from Phone/Google Drive folder or GitHub are automatically resized & compressed to WebP to save space.
+        </Text>
+
+        <TouchableOpacity
+          disabled={busy}
+          onPress={() => openGitHubModal('bookImages')}
+          style={[styles.btn, { backgroundColor: theme.primary }]}
+        >
+          <Ionicons name="logo-github" size={18} color="#FFF" />
+          <Text style={styles.btnText}>Import bookImages from GitHub</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          disabled={busy}
+          onPress={() => openGitHubModal('authorImage')}
+          style={[styles.btn, { backgroundColor: theme.primary, marginTop: 8 }]}
+        >
+          <Ionicons name="logo-github" size={18} color="#FFF" />
+          <Text style={styles.btnText}>Import authorImage from GitHub</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          disabled={busy}
+          onPress={() => openGitHubModal('epubs')}
+          style={[styles.btn, { backgroundColor: theme.primary, marginTop: 8 }]}
+        >
+          <Ionicons name="logo-github" size={18} color="#FFF" />
+          <Text style={styles.btnText}>Import epubs / PDFs from GitHub</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          disabled={busy}
+          onPress={() => runFolderImport('bookImages')}
+          style={[styles.outlineBtn, { borderColor: theme.primary, marginTop: 10 }]}
+        >
+          <Ionicons name="images-outline" size={18} color={theme.primary} />
+          <Text style={{ color: theme.primary, fontWeight: '700' }}>Pick bookImages Folder (Phone / Drive)</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          disabled={busy}
+          onPress={() => runFolderImport('authorImage')}
+          style={[styles.outlineBtn, { borderColor: theme.primary, marginTop: 8 }]}
+        >
+          <Ionicons name="person-circle-outline" size={18} color={theme.primary} />
+          <Text style={{ color: theme.primary, fontWeight: '700' }}>Pick authorImage Folder (Phone / Drive)</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          disabled={busy}
+          onPress={() => runFolderImport('epubs')}
+          style={[styles.outlineBtn, { borderColor: theme.primary, marginTop: 8 }]}
+        >
+          <Ionicons name="book-outline" size={18} color={theme.primary} />
+          <Text style={{ color: theme.primary, fontWeight: '700' }}>Pick epubs / PDFs Folder</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+        <Text style={[styles.section, { color: theme.text }]}>Backup & Restore</Text>
+        <View style={[styles.row, { marginBottom: 12 }]}>
+          <View style={{ flex: 1, marginRight: 10 }}>
+            <Text style={[styles.title, { color: theme.text }]}>Include EPUB / PDF in Backup</Text>
+            <Text style={[styles.sub, { color: theme.textMuted }]}>
+              Off by default to keep backup small
+            </Text>
+          </View>
+          <Switch
+            value={includeSoftCopiesInBackup}
+            onValueChange={setIncludeSoftCopiesInBackup}
+          />
+        </View>
+        <TouchableOpacity
+          disabled={busy}
+          onPress={handleExportBackup}
+          style={[styles.btn, { backgroundColor: theme.primary }]}
+        >
+          <Ionicons name="download-outline" size={18} color="#FFF" />
+          <Text style={styles.btnText}>Export Full Backup (DB + Images .zip)</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          disabled={busy}
+          onPress={handleRestoreBackup}
+          style={[styles.outlineBtn, { borderColor: theme.primary, marginTop: 10 }]}
+        >
+          <Ionicons name="cloud-upload-outline" size={18} color={theme.primary} />
+          <Text style={{ color: theme.primary, fontWeight: '700' }}>Restore Backup (.zip / .json)</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          disabled={busy}
+          onPress={() => setSqlModalOpen(true)}
+          style={[styles.outlineBtn, { borderColor: theme.primary, marginTop: 10 }]}
+        >
+          <Ionicons name="document-text-outline" size={18} color={theme.primary} />
+          <Text style={{ color: theme.primary, fontWeight: '700' }}>Import PostgreSQL .sql Dump (Drive / Phone)</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          disabled={busy}
+          onPress={handleClearDb}
+          style={[styles.outlineBtn, { borderColor: theme.danger, marginTop: 10 }]}
+        >
+          <Ionicons name="trash-outline" size={18} color={theme.danger} />
+          <Text style={{ color: theme.danger, fontWeight: '700' }}>Clear All Data</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+        <Text style={[styles.section, { color: theme.text }]}>Database Configuration</Text>
+        <Text style={[styles.sub, { color: theme.textMuted }]}>
+          Build Seed Mode: {DB_CONFIG.seedMode.toUpperCase()}
+        </Text>
+        <Text style={[styles.sub, { color: theme.textMuted, marginTop: 4 }]}>
+          Schema Version: v{DB_CONFIG.currentSchemaVersion}
+        </Text>
+      </View>
+
+      {/* SQL Import Modal (Drive File Picker or Drive Link) */}
+      <Modal visible={sqlModalOpen} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.section, { color: theme.text }]}>Import PostgreSQL .sql Dump</Text>
+            <TouchableOpacity
+              onPress={handleImportSqlFromPicker}
+              style={[styles.btn, { backgroundColor: theme.primary, marginBottom: 14 }]}
+            >
+              <Ionicons name="folder-open-outline" size={18} color="#FFF" />
+              <Text style={styles.btnText}>Pick .sql from Google Drive / Phone</Text>
+            </TouchableOpacity>
+
+            <Text style={[styles.sub, { color: theme.textMuted, marginBottom: 6 }]}>
+              Or paste Google Drive Share Link (Anyone with link):
+            </Text>
+            <TextInput
+              value={sqlDriveUrl}
+              onChangeText={setSqlDriveUrl}
+              placeholder="https://drive.google.com/file/d/..."
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 14 }}>
+              <TouchableOpacity onPress={() => setSqlModalOpen(false)} style={{ padding: 10 }}>
+                <Text style={{ color: theme.textMuted }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleImportSqlFromDriveLink}
+                style={[styles.btn, { backgroundColor: theme.primary, paddingHorizontal: 18 }]}
+              >
+                <Text style={styles.btnText}>Import Link</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* GitHub Import Modal */}
+      <Modal visible={ghModalOpen} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.section, { color: theme.text }]}>Import {ghKind} from GitHub</Text>
+            <TextInput
+              value={ghRepo}
+              onChangeText={setGhRepo}
+              placeholder="owner/repo or full GitHub URL"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+            />
+            <TextInput
+              value={ghPath}
+              onChangeText={setGhPath}
+              placeholder="Folder path in repo"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text, borderColor: theme.border, marginTop: 8 }]}
+            />
+            <TextInput
+              value={ghBranch}
+              onChangeText={setGhBranch}
+              placeholder="Branch (e.g. main)"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text, borderColor: theme.border, marginTop: 8 }]}
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 16 }}>
+              <TouchableOpacity onPress={() => setGhModalOpen(false)} style={{ padding: 10 }}>
+                <Text style={{ color: theme.textMuted }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={runGitHubImport}
+                style={[styles.btn, { backgroundColor: theme.primary, paddingHorizontal: 18 }]}
+              >
+                <Text style={styles.btnText}>Start Import</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  card: { borderWidth: 1, borderRadius: 12, padding: 14, marginBottom: 14 },
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  title: { fontSize: 15, fontWeight: '700' },
+  sub: { fontSize: 12, marginTop: 2 },
+  section: { fontSize: 15, fontWeight: '700', marginBottom: 10 },
+  btn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 10,
+  },
+  outlineBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  btnText: { color: '#FFF', fontWeight: '700' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: { borderRadius: 14, padding: 18 },
+  input: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10 },
+});
