@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
+import { ELEVATION, RADIUS, TOUCH } from '../theme/tokens';
 import type { Book, ReadingStatus } from '../types/library';
 import { getBookCoverUri } from '../utils/mediaPaths';
 
@@ -97,6 +98,7 @@ export const BookCard = React.memo(function BookCard({
             {hasReadableSoftCopy && onReadPress ? (
               <TouchableOpacity
                 onPress={() => onReadPress(book.book_id)}
+                hitSlop={TOUCH.hitSlop}
                 style={[styles.gridReadBtn, { backgroundColor: theme.primary }]}
               >
                 <Ionicons name="reader-outline" size={13} color="#FFF" />
@@ -127,7 +129,7 @@ export const BookCard = React.memo(function BookCard({
     <TouchableOpacity
       onPress={() => onPress(book.book_id)}
       activeOpacity={0.75}
-      style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}
+      style={[styles.card, ELEVATION.card, { backgroundColor: theme.card, borderColor: theme.border }]}
     >
       <View style={styles.row}>
         {coverUri && !imgFailed ? (
@@ -216,6 +218,7 @@ export const BookCard = React.memo(function BookCard({
         {hasReadableSoftCopy && onReadPress ? (
           <TouchableOpacity
             onPress={() => onReadPress(book.book_id)}
+            hitSlop={TOUCH.hitSlop}
             style={[styles.readBtn, { backgroundColor: theme.primary }]}
           >
             <Ionicons name="reader-outline" size={18} color="#FFFFFF" />
@@ -229,7 +232,7 @@ export const BookCard = React.memo(function BookCard({
 const styles = StyleSheet.create({
   card: {
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: RADIUS.md,
     padding: 12,
     marginHorizontal: 14,
     marginBottom: 10,

@@ -17,7 +17,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookCard } from '../components/BookCard';
 import { FloatingScrollTopButton } from '../components/FloatingScrollTopButton';
+import { SkeletonLibrary } from '../components/SkeletonLoader';
 import { useTheme } from '../context/ThemeContext';
+import { ELEVATION, TOUCH } from '../theme/tokens';
 import {
   addSearchHistory,
   clearSearchHistory,
@@ -341,7 +343,7 @@ export function LibraryScreen() {
 
       {/* Book List */}
       {loading ? (
-        <ActivityIndicator size="large" color={theme.primary} style={{ marginTop: 40 }} />
+        <SkeletonLibrary mode={viewMode} />
       ) : (
         <FlatList
           ref={listRef}
@@ -411,7 +413,7 @@ export function LibraryScreen() {
       {/* Floating Add Button */}
       <TouchableOpacity
         onPress={() => navigation.navigate('BookForm', {})}
-        style={[styles.fab, { backgroundColor: theme.primary }]}
+        style={[styles.fab, ELEVATION.floating, { backgroundColor: theme.primary }]}
       >
         <Ionicons name="add" size={28} color="#FFFFFF" />
       </TouchableOpacity>
@@ -422,7 +424,7 @@ export function LibraryScreen() {
           <View style={[styles.modalCard, { backgroundColor: theme.card, paddingBottom: 18 + insets.bottom }]}>
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: theme.text }]}>Sort Books</Text>
-              <TouchableOpacity onPress={() => setSortModalVisible(false)}>
+              <TouchableOpacity onPress={() => setSortModalVisible(false)} hitSlop={TOUCH.hitSlop}>
                 <Ionicons name="close" size={24} color={theme.text} />
               </TouchableOpacity>
             </View>
@@ -471,7 +473,7 @@ export function LibraryScreen() {
           <View style={[styles.modalCard, { backgroundColor: theme.card, paddingBottom: 18 + insets.bottom }]}>
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: theme.text }]}>Sort & Filter</Text>
-              <TouchableOpacity onPress={() => setFilterModalVisible(false)}>
+              <TouchableOpacity onPress={() => setFilterModalVisible(false)} hitSlop={TOUCH.hitSlop}>
                 <Ionicons name="close" size={24} color={theme.text} />
               </TouchableOpacity>
             </View>

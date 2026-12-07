@@ -5,7 +5,9 @@ import {
   Alert,
   FlatList,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -18,6 +20,7 @@ import { FireworksOverlay } from '../components/FireworksOverlay';
 import { PIE_PALETTE, PieStatCard } from '../components/PieStatCard';
 import { StarRatingDisplay, StarRatingInput } from '../components/StarRatingInput';
 import { useTheme } from '../context/ThemeContext';
+import { TOUCH } from '../theme/tokens';
 import { searchBooks } from '../services/bookService';
 import { addBorrow, deleteBorrow, getBorrows, markBorrowReturned, updateBorrow } from '../services/borrowService';
 import {
@@ -1417,7 +1420,7 @@ export function ActivityScreen() {
 
       {/* Log Reading Modal */}
       <Modal visible={logModalOpen} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
             <Text style={[styles.title, { color: theme.text, marginBottom: 10 }]}>
               {editingLogId ? 'Edit Log: ' : 'Log: '}{logBookName}
@@ -1531,12 +1534,12 @@ export function ActivityScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Add Quote / Note Modal */}
       <Modal visible={noteModalOpen} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
             <Text style={[styles.title, { color: theme.text, marginBottom: 10 }]}>
               {noteBook?.book_name}
@@ -1629,7 +1632,7 @@ export function ActivityScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Add / Edit Borrow Modal */}
@@ -1762,7 +1765,7 @@ export function ActivityScreen() {
 
       {/* Yearly & Daily Goal Modal */}
       <Modal visible={goalModalOpen} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
             <Text style={[styles.title, { color: theme.text, marginBottom: 10 }]}>Reading Goals</Text>
             <Text style={[styles.label, { color: theme.textMuted }]}>Yearly Book Goal</Text>
@@ -1798,7 +1801,7 @@ export function ActivityScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
       {/* Stat Breakdown Details Modal */}
       <Modal visible={statDetailModal !== null} animationType="slide">
@@ -1807,7 +1810,7 @@ export function ActivityScreen() {
             <Text style={{ fontSize: 18, fontWeight: '700', color: theme.text }}>
               {statDetailModal?.title}
             </Text>
-            <TouchableOpacity onPress={() => setStatDetailModal(null)}>
+            <TouchableOpacity onPress={() => setStatDetailModal(null)} hitSlop={TOUCH.hitSlop}>
               <Ionicons name="close" size={24} color={theme.text} />
             </TouchableOpacity>
           </View>

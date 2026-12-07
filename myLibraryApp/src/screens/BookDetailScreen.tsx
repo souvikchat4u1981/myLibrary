@@ -6,7 +6,9 @@ import {
   Alert,
   FlatList,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -767,7 +769,7 @@ export function BookDetailScreen() {
 
       {/* Borrow Modal */}
       <Modal visible={borrowModal} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
             <Text style={[styles.sectionTitle, { color: theme.text }]}>Lend "{book.book_name}"</Text>
             <TextInput
@@ -796,12 +798,12 @@ export function BookDetailScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Page Progress & Review Modal */}
       <Modal visible={progressModal} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
             <Text style={[styles.sectionTitle, { color: theme.text }]}>Update Reading Progress</Text>
             <TextInput
@@ -850,12 +852,12 @@ export function BookDetailScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Add Quote / Note Modal */}
       <Modal visible={noteModal} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
             <Text style={[styles.sectionTitle, { color: theme.text }]}>Add Quote or Note</Text>
             <View style={[styles.rowGap, { marginBottom: 10 }]}>
@@ -914,11 +916,11 @@ export function BookDetailScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
       {/* Mandatory Publisher & Pages Modal for Reading Log */}
       <Modal visible={pendingLogStatus !== null} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
             <Text style={[styles.sectionTitle, { color: theme.text, marginBottom: 6 }]}>
               Publisher & Pages Required
@@ -980,7 +982,7 @@ export function BookDetailScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
       {/* Link Cloud Soft Copy Modal (Full Screen for Large Lists) */}
       <Modal visible={cloudModal} animationType="slide" onRequestClose={() => setCloudModal(false)}>

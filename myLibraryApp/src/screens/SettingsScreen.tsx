@@ -6,7 +6,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -544,7 +546,7 @@ export function SettingsScreen() {
 
       {/* Google Drive Folder Config Modal */}
       <Modal visible={driveFolderModalOpen} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: theme.card, maxHeight: '80%' }]}>
             <Text style={[styles.section, { color: theme.text }]}>Google Drive Books Folders</Text>
             <Text style={[styles.sub, { color: theme.textMuted, marginBottom: 10 }]}>
@@ -620,12 +622,12 @@ export function SettingsScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Supabase Storage Config Modal */}
       <Modal visible={supaModalOpen} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
             <Text style={[styles.section, { color: theme.text }]}>Supabase Storage Setup</Text>
             <Text style={[styles.sub, { color: theme.textMuted, marginBottom: 10 }]}>
@@ -679,12 +681,12 @@ export function SettingsScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* SQL Import Modal (Drive File Picker or Drive Link) */}
       <Modal visible={sqlModalOpen} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
             <Text style={[styles.section, { color: theme.text }]}>Import PostgreSQL .sql Dump</Text>
             <TouchableOpacity
@@ -717,12 +719,12 @@ export function SettingsScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* GitHub Import Modal */}
       <Modal visible={ghModalOpen} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
             <Text style={[styles.section, { color: theme.text }]}>Import {ghKind} from GitHub</Text>
             <TextInput
@@ -758,7 +760,7 @@ export function SettingsScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
       {/* Backup / Restore Progress Modal */}
       <Modal visible={backupProgressMode !== null} transparent animationType="fade">
