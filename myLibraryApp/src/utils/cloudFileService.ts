@@ -165,6 +165,24 @@ export async function downloadCloudBookToCache(
     }
   }
 
+  // Fallback to public URL if authenticated endpoint fails on a public bucket
+  if (prov === 'supabase' && cloudUrl.includes('/object/authenticated/')) {
+    const info = await FileSystem.getInfoAsync(cacheUri);
+    let looksInvalid = !info.exists || ('size' in info && (info.size ?? 0) < 500);
+    if (!looksInvalid) {
+      try {
+        const head = await FileSystem.readAsStringAsync(cacheUri, { length: 200 });
+        if (head.trim().startsWith('{') && head.includes('error')) looksInvalid = true;
+      } catch {
+        // Binary file
+      }
+    }
+    if (looksInvalid) {
+      const publicUrl = cloudUrl.replace('/object/authenticated/', '/object/public/');
+      await runDownload(publicUrl);
+    }
+  }
+
   const finalInfo = await FileSystem.getInfoAsync(cacheUri);
   if (!finalInfo.exists || ('size' in finalInfo && (finalInfo.size ?? 0) < 100)) {
     throw new Error('Could not download file from cloud. Make sure link sharing is enabled.');
@@ -224,6 +242,12 @@ async function upsertConfig(name: string, value: string) {
   }
 }
 
+function normalizeSupabaseOrigin(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  const m = trimmed.match(/^(https?:\/\/[^/]+)/i);
+  return m ? m[1] : trimmed;
+}
+
 export async function getSupabaseConfig(): Promise<SupabaseStorageConfig | null> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<{ config_name: string; config_value: string }>(
@@ -233,14 +257,14 @@ export async function getSupabaseConfig(): Promise<SupabaseStorageConfig | null>
   for (const r of rows) map[r.config_name] = r.config_value;
   if (!map.supabase_url || !map.supabase_key || !map.supabase_bucket) return null;
   return {
-    url: map.supabase_url.replace(/\/+$/, ''),
+    url: normalizeSupabaseOrigin(map.supabase_url),
     key: map.supabase_key.trim(),
     bucket: map.supabase_bucket.trim(),
   };
 }
 
 export async function saveSupabaseConfig(cfg: SupabaseStorageConfig): Promise<void> {
-  await upsertConfig('supabase_url', cfg.url.trim().replace(/\/+$/, ''));
+  await upsertConfig('supabase_url', normalizeSupabaseOrigin(cfg.url));
   await upsertConfig('supabase_key', cfg.key.trim());
   await upsertConfig('supabase_bucket', cfg.bucket.trim());
 }
@@ -342,33 +366,48 @@ export async function listGoogleDriveFolderFiles(folderUrl: string): Promise<Clo
   return out;
 }
 
-export async function searchSupabaseBucketFiles(query: string): Promise<CloudBookFile[]> {
-  const cfg = await getSupabaseConfig();
-  if (!cfg) return [];
-
-  const res = await fetch(`${cfg.url}/storage/v1/object/list/${encodeURIComponent(cfg.bucket)}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: cfg.key,
-      Authorization: `Bearer ${cfg.key}`,
-    },
-    body: JSON.stringify({
-      prefix: '',
-      limit: 100,
-      offset: 0,
-      search: query.trim(),
-    }),
-  });
+async function listSupabasePrefix(
+  cfg: SupabaseStorageConfig,
+  prefix: string,
+  depth = 0
+): Promise<CloudBookFile[]> {
+  if (depth > 3) return [];
+  const res = await fetch(
+    `${cfg.url}/storage/v1/object/list/${encodeURIComponent(cfg.bucket)}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: cfg.key,
+        Authorization: `Bearer ${cfg.key}`,
+      },
+      body: JSON.stringify({
+        prefix,
+        limit: 200,
+        offset: 0,
+      }),
+    }
+  );
 
   if (!res.ok) {
-    throw new Error(`Supabase error (${res.status}). Check URL, key & bucket name.`);
+    const errTxt = await res.text().catch(() => '');
+    throw new Error(`Supabase error (${res.status}): ${errTxt || 'Check URL, key & bucket name.'}`);
   }
 
   const items: any[] = await res.json();
   const out: CloudBookFile[] = [];
   for (const item of items) {
     const name: string = item?.name ?? '';
+    if (!name || name === '.emptyFolderPlaceholder') continue;
+    const isFolder = item?.id === null || !item?.metadata;
+    const fullPath = prefix ? `${prefix}${name}` : name;
+
+    if (isFolder) {
+      const sub = await listSupabasePrefix(cfg, `${fullPath}/`, depth + 1);
+      out.push(...sub);
+      continue;
+    }
+
     const lower = name.toLowerCase();
     const fileType: 'pdf' | 'epub' | null = lower.endsWith('.epub')
       ? 'epub'
@@ -376,13 +415,24 @@ export async function searchSupabaseBucketFiles(query: string): Promise<CloudBoo
         ? 'pdf'
         : null;
     if (!fileType) continue;
-    const encodedPath = name.split('/').map(encodeURIComponent).join('/');
+    const encodedPath = fullPath.split('/').map(encodeURIComponent).join('/');
     out.push({
-      name,
+      name: fullPath,
       fileType,
       size: item?.metadata?.size ?? 0,
       url: `${cfg.url}/storage/v1/object/authenticated/${encodeURIComponent(cfg.bucket)}/${encodedPath}`,
     });
   }
   return out;
+}
+
+export async function searchSupabaseBucketFiles(query: string): Promise<CloudBookFile[]> {
+  const cfg = await getSupabaseConfig();
+  if (!cfg) return [];
+  const all = await listSupabasePrefix(cfg, '');
+  const q = query.trim().toLowerCase().replace(/[_\-\s]+/g, ' ');
+  if (!q) return all;
+  return all.filter((f) =>
+    f.name.toLowerCase().replace(/[_\-\s]+/g, ' ').includes(q)
+  );
 }

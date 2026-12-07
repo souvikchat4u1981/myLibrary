@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookCard } from '../components/BookCard';
+import { FloatingScrollTopButton } from '../components/FloatingScrollTopButton';
 import { useTheme } from '../context/ThemeContext';
 import {
   addSearchHistory,
@@ -44,8 +45,13 @@ export function LibraryScreen() {
   const [genres, setGenres] = useState<string[]>([]);
   const [languages, setLanguages] = useState<string[]>([]);
   const [filterModalVisible, setFilterModalVisible] = useState(false);
+  const [sortModalVisible, setSortModalVisible] = useState(false);
   const [scannerVisible, setScannerVisible] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('grid');
+  const [showScrollTop, setShowScrollTop] = useState(false);
+  const [isScrolling, setIsScrolling] = useState(false);
+  const listRef = useRef<FlatList<Book>>(null);
+  const scrollStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadedCountRef = useRef(PAGE_SIZE);
   const isFirstFocusRef = useRef(true);
 
@@ -308,6 +314,15 @@ export function LibraryScreen() {
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity
+            onPress={() => setSortModalVisible(true)}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+          >
+            <Ionicons name="swap-vertical-outline" size={16} color={theme.primary} />
+            <Text style={{ color: theme.primary, fontSize: 12, fontWeight: '600' }}>
+              Sort
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
             onPress={() => setViewMode((v) => (v === 'list' ? 'grid' : 'list'))}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
           >
@@ -328,6 +343,7 @@ export function LibraryScreen() {
         <ActivityIndicator size="large" color={theme.primary} style={{ marginTop: 40 }} />
       ) : (
         <FlatList
+          ref={listRef}
           key={viewMode}
           data={books}
           numColumns={viewMode === 'grid' ? 2 : 1}
@@ -338,6 +354,23 @@ export function LibraryScreen() {
           maxToRenderPerBatch={10}
           windowSize={7}
           removeClippedSubviews
+          scrollEventThrottle={16}
+          onScroll={(e) => {
+            const y = e.nativeEvent.contentOffset.y;
+            setShowScrollTop(y > 280);
+            setIsScrolling(true);
+            if (scrollStopTimerRef.current) clearTimeout(scrollStopTimerRef.current);
+            scrollStopTimerRef.current = setTimeout(() => setIsScrolling(false), 420);
+          }}
+          onScrollBeginDrag={() => setIsScrolling(true)}
+          onScrollEndDrag={() => {
+            if (scrollStopTimerRef.current) clearTimeout(scrollStopTimerRef.current);
+            scrollStopTimerRef.current = setTimeout(() => setIsScrolling(false), 350);
+          }}
+          onMomentumScrollEnd={() => {
+            if (scrollStopTimerRef.current) clearTimeout(scrollStopTimerRef.current);
+            setIsScrolling(false);
+          }}
           onEndReached={() => {
             if (!loadingMore && books.length < total) {
               loadBooks(false);
@@ -359,6 +392,13 @@ export function LibraryScreen() {
         />
       )}
 
+      {/* Draggable Auto-Hide Go To Top Button */}
+      <FloatingScrollTopButton
+        visible={showScrollTop}
+        isScrolling={isScrolling}
+        onPress={() => listRef.current?.scrollToOffset({ offset: 0, animated: true })}
+      />
+
       {/* Floating Add Button */}
       <TouchableOpacity
         onPress={() => navigation.navigate('BookForm', {})}
@@ -366,6 +406,55 @@ export function LibraryScreen() {
       >
         <Ionicons name="add" size={28} color="#FFFFFF" />
       </TouchableOpacity>
+
+      {/* Quick Sort Modal */}
+      <Modal visible={sortModalVisible} animationType="fade" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card, paddingBottom: 18 + insets.bottom }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: theme.text }]}>Sort Books</Text>
+              <TouchableOpacity onPress={() => setSortModalVisible(false)}>
+                <Ionicons name="close" size={24} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+            {[
+              { key: 'recent', label: 'Recently Added', icon: 'time-outline' },
+              { key: 'name', label: 'Book Name (A-Z)', icon: 'text-outline' },
+              { key: 'name_desc', label: 'Book Name (Z-A)', icon: 'text-outline' },
+              { key: 'author', label: 'Author (A-Z)', icon: 'person-outline' },
+              { key: 'price_desc', label: 'Price (High-Low)', icon: 'pricetag-outline' },
+              { key: 'price_asc', label: 'Price (Low-High)', icon: 'pricetag-outline' },
+              { key: 'pages_desc', label: 'Pages (High-Low)', icon: 'book-outline' },
+            ].map((opt) => {
+              const active = filters.sortBy === opt.key;
+              return (
+                <TouchableOpacity
+                  key={opt.key}
+                  onPress={() => {
+                    toggleFilter({ sortBy: opt.key as BookFilters['sortBy'] });
+                    setSortModalVisible(false);
+                  }}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 12,
+                    paddingVertical: 12,
+                    paddingHorizontal: 10,
+                    borderRadius: 10,
+                    backgroundColor: active ? theme.primaryLight : 'transparent',
+                  }}
+                >
+                  <Ionicons name={opt.icon as any} size={18} color={active ? theme.primary : theme.textMuted} />
+                  <Text style={{ flex: 1, color: active ? theme.primary : theme.text, fontWeight: active ? '700' : '500', fontSize: 14 }}>
+                    {opt.label}
+                  </Text>
+                  {active ? <Ionicons name="checkmark-circle" size={18} color={theme.primary} /> : null}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      </Modal>
 
       {/* Advanced Filter & Sort Modal */}
       <Modal visible={filterModalVisible} animationType="slide" transparent>
@@ -384,8 +473,11 @@ export function LibraryScreen() {
                 {[
                   { key: 'recent', label: 'Recently Added' },
                   { key: 'name', label: 'Book Name (A-Z)' },
+                  { key: 'name_desc', label: 'Book Name (Z-A)' },
                   { key: 'author', label: 'Author (A-Z)' },
                   { key: 'price_desc', label: 'Price (High-Low)' },
+                  { key: 'price_asc', label: 'Price (Low-High)' },
+                  { key: 'pages_desc', label: 'Pages (High-Low)' },
                 ].map((opt) => {
                   const active = filters.sortBy === opt.key;
                   return (

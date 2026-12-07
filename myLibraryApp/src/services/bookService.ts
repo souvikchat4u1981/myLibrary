@@ -84,8 +84,11 @@ export async function searchBooks(
 
   let orderBy = 'b.book_id DESC';
   if (filters.sortBy === 'name') orderBy = 'COALESCE(b.book_name_in_english, b.book_name) ASC';
+  else if (filters.sortBy === 'name_desc') orderBy = 'COALESCE(b.book_name_in_english, b.book_name) DESC';
   else if (filters.sortBy === 'author') orderBy = 'COALESCE(b.author, "") ASC, b.book_name ASC';
   else if (filters.sortBy === 'price_desc') orderBy = 'COALESCE(b.price, 0) DESC';
+  else if (filters.sortBy === 'price_asc') orderBy = 'COALESCE(b.price, 0) ASC';
+  else if (filters.sortBy === 'pages_desc') orderBy = 'COALESCE(b.total_pages, 0) DESC';
   else if (filters.readingStatus && filters.readingStatus !== 'unread') {
     orderBy = 'COALESCE(last_reading_date, b.updated_at) DESC, b.book_id DESC';
   }

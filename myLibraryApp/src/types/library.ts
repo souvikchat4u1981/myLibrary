@@ -112,5 +112,5 @@ export interface BookFilters {
   readingStatus?: ReadingStatus | null;
   onlyBorrowed?: boolean;
   onlyWishlist?: boolean;
-  sortBy?: 'recent' | 'name' | 'author' | 'price_desc';
+  sortBy?: 'recent' | 'name' | 'name_desc' | 'author' | 'price_desc' | 'price_asc' | 'pages_desc';
 }
