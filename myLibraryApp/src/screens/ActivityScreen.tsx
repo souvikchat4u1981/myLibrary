@@ -23,6 +23,7 @@ import { addBorrow, deleteBorrow, getBorrows, markBorrowReturned, updateBorrow }
 import {
   addBookNote,
   addReadingLog,
+  addToReadBook,
   deleteBookNote,
   deleteReadingLog,
   DetailedReadingStats,
@@ -32,6 +33,7 @@ import {
   getRandomBookNote,
   getReadingLogs,
   getReadingStats,
+  getToReadList,
   ReadingStats,
   setDailyPagesGoal,
   setYearlyReadingGoal,
@@ -45,7 +47,7 @@ import type { Book, BookNote, BorrowRecord, ReadingLogEntry } from '../types/lib
 import { QuoteCardTheme, scanTextFromBookPage, shareAestheticQuoteCard } from '../utils/quoteAndOcr';
 import { getBookCoverUri } from '../utils/mediaPaths';
 
-type ActivityTab = 'calendar' | 'stats' | 'timer' | 'notes' | 'borrows';
+type ActivityTab = 'calendar' | 'toread' | 'stats' | 'timer' | 'notes' | 'borrows';
 
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
@@ -95,6 +97,7 @@ export function ActivityScreen() {
   const [logSearchQuery, setLogSearchQuery] = useState('');
   const [logs, setLogs] = useState<ReadingLogEntry[]>([]);
   const [yearLogs, setYearLogs] = useState<ReadingLogEntry[]>([]);
+  const [toReadList, setToReadList] = useState<ReadingLogEntry[]>([]);
   const [stats, setStats] = useState<ReadingStats | null>(null);
   const [randomNote, setRandomNote] = useState<BookNote | null>(null);
   const [notes, setNotes] = useState<BookNote[]>([]);
@@ -108,7 +111,7 @@ export function ActivityScreen() {
   const [endPage, setEndPage] = useState('');
 
   // Shared modals
-  const [bookPickerMode, setBookPickerMode] = useState<'log' | 'timer' | 'note' | 'borrow' | null>(null);
+  const [bookPickerMode, setBookPickerMode] = useState<'log' | 'timer' | 'note' | 'borrow' | 'toread' | null>(null);
   const [bookQuery, setBookQuery] = useState('');
   const [bookResults, setBookResults] = useState<Book[]>([]);
 
@@ -130,7 +133,7 @@ export function ActivityScreen() {
   const [logPublisher, setLogPublisher] = useState('');
   const [logTotalPages, setLogTotalPages] = useState('');
   const [logDate, setLogDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [logStatus, setLogStatus] = useState<'Reading' | 'Completed' | 'On Hold' | 'Gave Up'>('Reading');
+  const [logStatus, setLogStatus] = useState<'To Read' | 'Reading' | 'Completed' | 'On Hold' | 'Gave Up'>('Reading');
   const [pagesRead, setPagesRead] = useState('');
   const [logNotes, setLogNotes] = useState('');
   const [logRating, setLogRating] = useState(0);
@@ -160,9 +163,10 @@ export function ActivityScreen() {
     const daysInCurMonth = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 0).getDate();
     const daysInCurYear = monthCursor.getFullYear() % 4 === 0 ? 366 : 365;
 
-    const [mLogs, yLogs, st, rnd, allNotes, br, det] = await Promise.all([
+    const [mLogs, yLogs, trList, st, rnd, allNotes, br, det] = await Promise.all([
       getReadingLogs(monthPrefix),
       getReadingLogs(yearPrefix),
+      getToReadList(),
       getReadingStats(),
       getRandomBookNote(),
       getBookNotes(),
@@ -175,6 +179,7 @@ export function ActivityScreen() {
     ]);
     setLogs(mLogs);
     setYearLogs(yLogs);
+    setToReadList(trList);
     setStats(st);
     setRandomNote(rnd);
     setNotes(allNotes);
@@ -194,7 +199,7 @@ export function ActivityScreen() {
     return () => clearInterval(id);
   }, [timerRunning]);
 
-  const openBookPicker = async (mode: 'log' | 'timer' | 'note' | 'borrow') => {
+  const openBookPicker = async (mode: 'log' | 'timer' | 'note' | 'borrow' | 'toread') => {
     setBookPickerMode(mode);
     setBookQuery('');
     const res = await searchBooks({}, 25, 0);
@@ -228,6 +233,9 @@ export function ActivityScreen() {
       setLogNotes('');
       setLogRating(book.rating ?? 0);
       setLogModalOpen(true);
+    } else if (mode === 'toread') {
+      await addToReadBook(book.book_id);
+      loadAll();
     } else if (mode === 'note') {
       setNoteBook(book);
       setNoteModalOpen(true);
@@ -300,7 +308,9 @@ export function ActivityScreen() {
           ? 'Gave Up'
           : st.includes('hold') || st.includes('paus')
             ? 'On Hold'
-            : 'Reading'
+            : st === 'unread' || st.includes('to read')
+              ? 'To Read'
+              : 'Reading'
     );
     setPagesRead(entry.pages_read ? String(entry.pages_read) : '');
     setLogNotes(entry.notes ?? '');
@@ -493,26 +503,30 @@ export function ActivityScreen() {
           },
         ]}
       >
-        {[
-          { key: 'calendar', label: 'Calendar' },
-          { key: 'stats', label: 'Stats' },
-          { key: 'timer', label: 'Timer' },
-          { key: 'notes', label: 'Quotes' },
-          { key: 'borrows', label: 'Borrows' },
-        ].map((t) => (
-          <TouchableOpacity
-            key={t.key}
-            onPress={() => setTab(t.key as ActivityTab)}
-            style={[
-              styles.tab,
-              tab === t.key && { borderBottomColor: theme.primary, borderBottomWidth: 2 },
-            ]}
-          >
-            <Text style={{ color: tab === t.key ? theme.primary : theme.textMuted, fontWeight: '700', fontSize: 13 }}>
-              {t.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}>
+          {[
+            { key: 'calendar', label: 'Calendar' },
+            { key: 'toread', label: `To Read (${toReadList.length})` },
+            { key: 'stats', label: 'Stats' },
+            { key: 'timer', label: 'Timer' },
+            { key: 'notes', label: 'Quotes' },
+            { key: 'borrows', label: 'Borrows' },
+          ].map((t) => (
+            <TouchableOpacity
+              key={t.key}
+              onPress={() => setTab(t.key as ActivityTab)}
+              style={[
+                styles.tab,
+                { paddingHorizontal: 12 },
+                tab === t.key && { borderBottomColor: theme.primary, borderBottomWidth: 2 },
+              ]}
+            >
+              <Text style={{ color: tab === t.key ? theme.primary : theme.textMuted, fontWeight: '700', fontSize: 13 }}>
+                {t.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
       </View>
 
       {tab === 'calendar' ? (
@@ -854,6 +868,93 @@ export function ActivityScreen() {
             );
           })}
         </ScrollView>
+      ) : null}
+
+      {tab === 'toread' ? (
+        <FlatList
+          data={toReadList}
+          keyExtractor={(item) => String(item.reading_id)}
+          contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
+          ListHeaderComponent={
+            <TouchableOpacity
+              onPress={() => openBookPicker('toread')}
+              style={[styles.saveBtn, { backgroundColor: theme.primary, marginBottom: 14, flexDirection: 'row', justifyContent: 'center', gap: 8 }]}
+            >
+              <Ionicons name="bookmark-outline" size={18} color="#FFF" />
+              <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 14 }}>Add Book to To Read</Text>
+            </TouchableOpacity>
+          }
+          renderItem={({ item }) => {
+            const uri = item.image ? getBookCoverUri(item.image) : null;
+            return (
+              <TouchableOpacity
+                onPress={() => navigation.navigate('BookDetail', { bookId: item.book_id })}
+                style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}
+              >
+                {uri ? (
+                  <Image source={{ uri }} style={[styles.logThumb, { backgroundColor: theme.cardAlt }]} />
+                ) : (
+                  <View style={[styles.logThumb, { backgroundColor: theme.primaryLight, alignItems: 'center', justifyContent: 'center' }]}>
+                    <Ionicons name="book" size={20} color={theme.primary} />
+                  </View>
+                )}
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }} numberOfLines={2}>
+                    {item.book_name ?? `Book #${item.book_id}`}
+                  </Text>
+                  {item.author ? (
+                    <Text style={{ color: theme.textMuted, fontSize: 12 }} numberOfLines={1}>
+                      {item.author}
+                      {item.publication ? ` • ${item.publication}` : ''}
+                    </Text>
+                  ) : null}
+                  {item.total_pages ? (
+                    <Text style={{ color: theme.textMuted, fontSize: 11, marginTop: 2 }}>
+                      {item.total_pages} pages
+                    </Text>
+                  ) : null}
+                </View>
+                <TouchableOpacity
+                  onPress={async () => {
+                    await updateReadingLog(item.reading_id, {
+                      reading_date: new Date().toISOString().slice(0, 10),
+                      status: 'Reading',
+                      pages_read: 0,
+                      notes: item.notes ?? null,
+                    });
+                    loadAll();
+                  }}
+                  style={[styles.smallBtn, { backgroundColor: theme.primaryLight, marginRight: 4 }]}
+                >
+                  <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 11 }}>Start</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() =>
+                    Alert.alert('Remove', 'Remove from To Read list?', [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Remove',
+                        style: 'destructive',
+                        onPress: async () => {
+                          await deleteReadingLog(item.reading_id);
+                          loadAll();
+                        },
+                      },
+                    ])
+                  }
+                  style={{ padding: 6 }}
+                >
+                  <Ionicons name="trash-outline" size={18} color={theme.danger} />
+                </TouchableOpacity>
+              </TouchableOpacity>
+            );
+          }}
+          ListEmptyComponent={
+            <Text style={{ color: theme.textMuted, textAlign: 'center', marginTop: 40 }}>
+              No books in your To Read list yet.
+            </Text>
+          }
+        />
       ) : null}
 
       {tab === 'stats' && detailedStats ? (

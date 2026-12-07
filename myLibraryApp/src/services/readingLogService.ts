@@ -11,6 +11,9 @@ export interface ReadingStats {
   yearlyGoal: number;
 }
 
+const NON_TOREAD_SQL =
+  "LOWER(COALESCE(rl.status, '')) NOT LIKE '%to read%' AND LOWER(COALESCE(rl.status, '')) != 'unread'";
+
 export async function getReadingLogs(monthPrefix?: string): Promise<ReadingLogEntry[]> {
   const db = await getDatabase();
   const rows = monthPrefix
@@ -18,7 +21,7 @@ export async function getReadingLogs(monthPrefix?: string): Promise<ReadingLogEn
         `SELECT rl.*, b.book_name, b.author, b.publication, b.total_pages, b.image, b.rating
          FROM reading_log rl
          LEFT JOIN books b ON b.book_id = rl.book_id
-         WHERE rl.reading_date LIKE ?
+         WHERE rl.reading_date LIKE ? AND ${NON_TOREAD_SQL}
          ORDER BY rl.reading_date DESC, rl.reading_id DESC`,
         [`${monthPrefix}%`]
       )
@@ -26,6 +29,7 @@ export async function getReadingLogs(monthPrefix?: string): Promise<ReadingLogEn
         `SELECT rl.*, b.book_name, b.author, b.publication, b.total_pages, b.image, b.rating
          FROM reading_log rl
          LEFT JOIN books b ON b.book_id = rl.book_id
+         WHERE ${NON_TOREAD_SQL}
          ORDER BY rl.reading_date DESC, rl.reading_id DESC
          LIMIT 100`
       );
@@ -47,6 +51,38 @@ export async function getReadingLogs(monthPrefix?: string): Promise<ReadingLogEn
     ...r,
     read_number: readNumByLogId[r.reading_id],
   }));
+}
+
+export async function getToReadList(): Promise<ReadingLogEntry[]> {
+  const db = await getDatabase();
+  return db.getAllAsync<ReadingLogEntry>(
+    `SELECT rl.*, b.book_name, b.author, b.publication, b.total_pages, b.image, b.rating
+     FROM reading_log rl
+     JOIN books b ON b.book_id = rl.book_id
+     WHERE LOWER(COALESCE(rl.status, '')) LIKE '%to read%' OR LOWER(COALESCE(rl.status, '')) = 'unread'
+     ORDER BY rl.reading_id DESC`
+  );
+}
+
+export async function addToReadBook(bookId: number): Promise<void> {
+  const db = await getDatabase();
+  const existing = await db.getFirstAsync<{ reading_id: number }>(
+    `SELECT reading_id FROM reading_log
+     WHERE book_id = ? AND (LOWER(COALESCE(status, '')) LIKE '%to read%' OR LOWER(COALESCE(status, '')) = 'unread')
+     LIMIT 1`,
+    [bookId]
+  );
+  if (!existing) {
+    await db.runAsync(
+      `INSERT INTO reading_log (book_id, reading_date, status, pages_read, duration_seconds, start_page, end_page)
+       VALUES (?, '', 'To Read', 0, 0, 0, 0)`,
+      [bookId]
+    );
+  }
+  await db.runAsync(
+    "UPDATE books SET reading_status = 'unread', updated_at = datetime('now') WHERE book_id = ?",
+    [bookId]
+  );
 }
 
 export async function getBookCompletedInfo(
@@ -176,9 +212,11 @@ export async function updateReadingLog(
           ? 'paused'
           : norm.includes('gave')
             ? 'gave_up'
-            : norm.includes('read')
-              ? 'reading'
-              : null;
+            : norm === 'unread' || norm.includes('to read')
+              ? 'unread'
+              : norm.includes('read')
+                ? 'reading'
+                : null;
     if (mapped) {
       await db.runAsync('UPDATE books SET reading_status = ? WHERE book_id = ?', [
         mapped,
@@ -221,7 +259,10 @@ export async function getReadingStats(): Promise<ReadingStats> {
   );
 
   const dateRows = await db.getAllAsync<{ d: string }>(
-    'SELECT DISTINCT SUBSTR(reading_date, 1, 10) as d FROM reading_log ORDER BY d DESC LIMIT 120'
+    `SELECT DISTINCT SUBSTR(reading_date, 1, 10) as d
+     FROM reading_log rl
+     WHERE reading_date IS NOT NULL AND TRIM(reading_date) != '' AND ${NON_TOREAD_SQL}
+     ORDER BY d DESC LIMIT 120`
   );
 
   let streakDays = 0;
@@ -456,7 +497,7 @@ export async function getDetailedReadingStats(
             b.book_name, b.author, b.publication, b.genere, COALESCE(b.total_pages, 0) as total_pages, b.image
      FROM reading_log rl
      JOIN books b ON b.book_id = rl.book_id
-     WHERE rl.reading_date LIKE ?
+     WHERE rl.reading_date LIKE ? AND ${NON_TOREAD_SQL}
      ORDER BY rl.reading_date DESC, rl.reading_id DESC`,
     [likeCur]
   );

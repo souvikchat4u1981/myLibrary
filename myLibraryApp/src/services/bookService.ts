@@ -103,6 +103,7 @@ export async function searchBooks(
             s.shelf_name,
             ps.shelf_name as parent_shelf_name,
             EXISTS (SELECT 1 FROM borrow br WHERE br.book_id = b.book_id AND br.is_return = 0) as is_borrowed,
+            EXISTS (SELECT 1 FROM reading_log rl WHERE rl.book_id = b.book_id) as has_reading_log,
             (SELECT rl.reading_date FROM reading_log rl WHERE rl.book_id = b.book_id ORDER BY rl.reading_date DESC, rl.reading_id DESC LIMIT 1) as last_reading_date
      FROM books b
      LEFT JOIN book_shelfs s ON s.shelf_id = b.shelf_id
@@ -123,6 +124,7 @@ export async function getBookById(bookId: number): Promise<Book | null> {
             s.shelf_name,
             ps.shelf_name as parent_shelf_name,
             EXISTS (SELECT 1 FROM borrow br WHERE br.book_id = b.book_id AND br.is_return = 0) as is_borrowed,
+            EXISTS (SELECT 1 FROM reading_log rl WHERE rl.book_id = b.book_id) as has_reading_log,
             (SELECT rl.reading_date FROM reading_log rl WHERE rl.book_id = b.book_id ORDER BY rl.reading_date DESC, rl.reading_id DESC LIMIT 1) as last_reading_date
      FROM books b
      LEFT JOIN book_shelfs s ON s.shelf_id = b.shelf_id

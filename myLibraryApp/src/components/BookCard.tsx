@@ -12,18 +12,20 @@ interface Props {
   variant?: 'list' | 'grid';
 }
 
-function getStatusMeta(status: ReadingStatus | undefined, theme: any) {
+function getStatusMeta(status: ReadingStatus | undefined, hasReadingLog: boolean, theme: any) {
   switch (status) {
     case 'reading':
       return { label: 'Reading', bg: theme.warningLight, fg: theme.warning };
     case 'completed':
       return { label: 'Completed', bg: theme.successLight, fg: theme.success };
     case 'paused':
-      return { label: 'Paused', bg: theme.cardAlt, fg: theme.textMuted };
+      return { label: 'Paused', bg: '#FEF08A', fg: '#854D0E' };
     case 'gave_up':
       return { label: 'Gave Up', bg: theme.dangerLight, fg: theme.danger };
     default:
-      return { label: 'To Read', bg: theme.cardAlt, fg: theme.textMuted };
+      return hasReadingLog
+        ? { label: 'To Read', bg: theme.cardAlt, fg: theme.textMuted }
+        : null;
   }
 }
 
@@ -44,7 +46,11 @@ export const BookCard = React.memo(function BookCard({
   const hasAnySoftCopy = hasLocalSoftCopy || Boolean(book.digital_file_name);
   const fileType = book.digital_file_type?.toUpperCase();
 
-  const statusMeta = getStatusMeta(book.reading_status, theme);
+  const statusMeta = getStatusMeta(
+    book.reading_status,
+    Boolean(book.has_reading_log ?? book.last_reading_date),
+    theme
+  );
   const shelfPath = book.parent_shelf_name
     ? `${book.parent_shelf_name} › ${book.shelf_name || ''}`
     : book.shelf_name || '';
@@ -71,11 +77,15 @@ export const BookCard = React.memo(function BookCard({
 
         {/* Top badges over cover */}
         <View style={styles.gridTopRow}>
-          <View style={[styles.overlayBadge, { backgroundColor: statusMeta.bg }]}>
-            <Text style={[styles.badgeText, { color: statusMeta.fg }]} numberOfLines={1}>
-              {statusMeta.label}
-            </Text>
-          </View>
+          {statusMeta ? (
+            <View style={[styles.overlayBadge, { backgroundColor: statusMeta.bg }]}>
+              <Text style={[styles.badgeText, { color: statusMeta.fg }]} numberOfLines={1}>
+                {statusMeta.label}
+              </Text>
+            </View>
+          ) : (
+            <View />
+          )}
           <View style={{ flexDirection: 'row', gap: 4 }}>
             {fileType ? (
               <View style={[styles.overlayBadge, { backgroundColor: 'rgba(15,23,42,0.78)' }]}>
@@ -153,14 +163,16 @@ export const BookCard = React.memo(function BookCard({
           ) : null}
 
           <View style={styles.badges}>
-            <View style={[styles.badge, { backgroundColor: statusMeta.bg }]}>
-              <Text style={[styles.badgeText, { color: statusMeta.fg }]}>
-                {statusMeta.label}
-                {book.last_reading_date && book.reading_status !== 'unread'
-                  ? ` • ${book.last_reading_date.slice(0, 10)}`
-                  : ''}
-              </Text>
-            </View>
+            {statusMeta ? (
+              <View style={[styles.badge, { backgroundColor: statusMeta.bg }]}>
+                <Text style={[styles.badgeText, { color: statusMeta.fg }]}>
+                  {statusMeta.label}
+                  {book.last_reading_date && book.reading_status !== 'unread'
+                    ? ` • ${book.last_reading_date.slice(0, 10)}`
+                    : ''}
+                </Text>
+              </View>
+            ) : null}
 
             {fileType ? (
               <View

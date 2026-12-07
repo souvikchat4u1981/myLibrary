@@ -54,6 +54,7 @@ export interface Book {
   parent_shelf_name?: string;
   is_borrowed?: number;
   last_reading_date?: string | null;
+  has_reading_log?: number;
 }
 
 export interface BorrowRecord {

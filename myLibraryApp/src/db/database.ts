@@ -38,8 +38,41 @@ async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
     await seedIfNeeded(db);
   }
 
+  await syncBookReadingStatusFromLogs(db, true);
+
   dbInstance = db;
   return db;
+}
+
+export async function syncBookReadingStatusFromLogs(
+  db: SQLite.SQLiteDatabase,
+  onlyUnread = false
+): Promise<void> {
+  const extraWhere = onlyUnread
+    ? "AND (books.reading_status IS NULL OR books.reading_status = '' OR books.reading_status = 'unread')"
+    : '';
+  await db.execAsync(`
+    UPDATE books
+    SET reading_status = COALESCE(
+      (
+        SELECT
+          CASE
+            WHEN LOWER(rl.status) LIKE '%complet%' OR LOWER(rl.status) LIKE '%finish%' THEN 'completed'
+            WHEN LOWER(rl.status) LIKE '%hold%' OR LOWER(rl.status) LIKE '%paus%' THEN 'paused'
+            WHEN LOWER(rl.status) LIKE '%gave%' THEN 'gave_up'
+            WHEN LOWER(rl.status) LIKE '%unread%' OR LOWER(rl.status) LIKE '%to read%' THEN 'unread'
+            WHEN LOWER(rl.status) LIKE '%read%' THEN 'reading'
+            ELSE books.reading_status
+          END
+        FROM reading_log rl
+        WHERE rl.book_id = books.book_id
+        ORDER BY rl.reading_date DESC, rl.reading_id DESC
+        LIMIT 1
+      ),
+      reading_status
+    )
+    WHERE EXISTS (SELECT 1 FROM reading_log rl WHERE rl.book_id = books.book_id) ${extraWhere};
+  `);
 }
 
 async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
@@ -192,27 +225,7 @@ export async function importPayloadIntoDb(
       [CURRENT_SEED_VERSION]
     );
 
-    await db.execAsync(`
-      UPDATE books
-      SET reading_status = COALESCE(
-        (
-          SELECT
-            CASE
-              WHEN LOWER(rl.status) LIKE '%complet%' OR LOWER(rl.status) LIKE '%finish%' THEN 'completed'
-              WHEN LOWER(rl.status) LIKE '%hold%' OR LOWER(rl.status) LIKE '%paus%' THEN 'paused'
-              WHEN LOWER(rl.status) LIKE '%gave%' THEN 'gave_up'
-              WHEN LOWER(rl.status) LIKE '%read%' THEN 'reading'
-              ELSE books.reading_status
-            END
-          FROM reading_log rl
-          WHERE rl.book_id = books.book_id
-          ORDER BY rl.reading_date DESC, rl.reading_id DESC
-          LIMIT 1
-        ),
-        reading_status
-      )
-      WHERE EXISTS (SELECT 1 FROM reading_log rl WHERE rl.book_id = books.book_id);
-    `);
+    await syncBookReadingStatusFromLogs(db, false);
   });
 
   try {
