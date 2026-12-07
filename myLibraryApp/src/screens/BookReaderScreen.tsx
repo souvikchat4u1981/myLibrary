@@ -9,6 +9,11 @@ import { WebView } from 'react-native-webview';
 import { useTheme } from '../context/ThemeContext';
 import { getBookById, updateReadingProgress } from '../services/bookService';
 import type { Book } from '../types/library';
+import {
+  CloudProvider,
+  downloadCloudBookToCache,
+  saveCachedCloudBookOffline,
+} from '../utils/cloudFileService';
 
 const ReaderWebView = WebView as unknown as React.ComponentType<any>;
 
@@ -23,6 +28,9 @@ export function BookReaderScreen() {
   const [book, setBook] = useState<Book | null>(null);
   const [html, setHtml] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMsg, setLoadingMsg] = useState('Loading book...');
+  const [cachedCloudUri, setCachedCloudUri] = useState<string | null>(null);
+  const [isOfflineSaved, setIsOfflineSaved] = useState(false);
   const [readerTheme, setReaderTheme] = useState<'light' | 'sepia' | 'dark'>('light');
   const [fontSize, setFontSize] = useState(100);
   const [statusLabel, setStatusLabel] = useState('');
@@ -31,26 +39,48 @@ export function BookReaderScreen() {
     (async () => {
       try {
         const b = await getBookById(bookId);
-        if (!b || !b.digital_file_uri) {
-          Alert.alert('Missing File', 'No offline PDF or EPUB file attached to this book.');
+        if (!b || (!b.digital_file_uri && !b.cloud_file_url)) {
+          Alert.alert('Missing File', 'No offline or cloud PDF/EPUB attached to this book.');
           navigation.goBack();
           return;
         }
         setBook(b);
         navigation.setOptions({ title: b.book_name });
 
-        const info = await FileSystem.getInfoAsync(b.digital_file_uri);
-        if (!info.exists) {
-          Alert.alert('File Not Found', 'The soft copy file was removed from storage.');
-          navigation.goBack();
-          return;
+        let fileUriToRead = b.digital_file_uri ?? '';
+        let fileType: 'pdf' | 'epub' = b.digital_file_type === 'epub' ? 'epub' : 'pdf';
+
+        if (fileUriToRead) {
+          const info = await FileSystem.getInfoAsync(fileUriToRead);
+          if (!info.exists && b.cloud_file_url) {
+            fileUriToRead = '';
+          } else if (!info.exists) {
+            Alert.alert('File Not Found', 'The soft copy file was removed from storage.');
+            navigation.goBack();
+            return;
+          } else {
+            setIsOfflineSaved(true);
+          }
         }
 
-        const base64 = await FileSystem.readAsStringAsync(b.digital_file_uri, {
+        if (!fileUriToRead && b.cloud_file_url) {
+          setLoadingMsg('Downloading from cloud...');
+          fileUriToRead = await downloadCloudBookToCache(
+            b.book_id,
+            b.cloud_file_url,
+            fileType,
+            (b.cloud_provider as CloudProvider) || undefined,
+            (pct) => setLoadingMsg(`Downloading from cloud... ${pct}%`)
+          );
+          setCachedCloudUri(fileUriToRead);
+        }
+
+        setLoadingMsg('Opening reader...');
+        const base64 = await FileSystem.readAsStringAsync(fileUriToRead, {
           encoding: FileSystem.EncodingType.Base64,
         });
 
-        if (b.digital_file_type === 'pdf') {
+        if (fileType === 'pdf') {
           setHtml(buildPdfHtml(base64, b.reading_progress || '1'));
         } else {
           setHtml(buildEpubHtml(base64, b.reading_progress || ''));
@@ -87,7 +117,7 @@ export function BookReaderScreen() {
     return (
       <View style={[styles.center, { backgroundColor: theme.bg }]}>
         <ActivityIndicator size="large" color={theme.primary} />
-        <Text style={{ color: theme.textMuted, marginTop: 10 }}>Loading book...</Text>
+        <Text style={{ color: theme.textMuted, marginTop: 10 }}>{loadingMsg}</Text>
       </View>
     );
   }
@@ -138,15 +168,42 @@ export function BookReaderScreen() {
             <TouchableOpacity onPress={() => sendCommand({ type: 'next' })} style={styles.toolBtn}>
               <Ionicons name="chevron-forward" size={20} color={theme.text} />
             </TouchableOpacity>
+            {cachedCloudUri && !isOfflineSaved && book ? (
+              <TouchableOpacity
+                onPress={async () => {
+                  const ft = book.digital_file_type === 'epub' ? 'epub' : 'pdf';
+                  await saveCachedCloudBookOffline(book.book_id, cachedCloudUri, ft, book.book_name);
+                  setIsOfflineSaved(true);
+                  Alert.alert('Saved Offline', 'Book saved to your phone for offline reading.');
+                }}
+                style={styles.toolBtn}
+              >
+                <Ionicons name="cloud-download-outline" size={20} color={theme.primary} />
+              </TouchableOpacity>
+            ) : null}
           </>
         ) : (
           <>
             <Text style={{ color: theme.textMuted, fontSize: 12, flex: 1 }}>
               {statusLabel || 'PDF Reader'}
             </Text>
+            {cachedCloudUri && !isOfflineSaved && book ? (
+              <TouchableOpacity
+                onPress={async () => {
+                  const ft = book.digital_file_type === 'epub' ? 'epub' : 'pdf';
+                  await saveCachedCloudBookOffline(book.book_id, cachedCloudUri, ft, book.book_name);
+                  setIsOfflineSaved(true);
+                  Alert.alert('Saved Offline', 'Book saved to your phone for offline reading.');
+                }}
+                style={styles.toolBtn}
+              >
+                <Ionicons name="cloud-download-outline" size={20} color={theme.primary} />
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity
               onPress={() => {
-                if (book?.digital_file_uri) Sharing.shareAsync(book.digital_file_uri);
+                const uri = book?.digital_file_uri || cachedCloudUri;
+                if (uri) Sharing.shareAsync(uri);
               }}
               style={styles.toolBtn}
             >
@@ -160,7 +217,7 @@ export function BookReaderScreen() {
 }
 
 function buildPdfHtml(base64: string, startPage: string): string {
-  const safePage = parseInt(startPage, 10) || 1;
+  const safePage = Math.max(1, parseInt(startPage, 10) || 1);
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -185,35 +242,75 @@ function buildPdfHtml(base64: string, startPage: string): string {
     pdfjsLib.getDocument({ data: bytes }).promise.then(async (pdf) => {
       const container = document.getElementById('pages');
       const bar = document.getElementById('bar');
-      bar.textContent = '1 / ' + pdf.numPages;
+      const total = pdf.numPages;
+      const initialPage = Math.min(${safePage}, total);
 
-      for (let num = 1; num <= pdf.numPages; num++) {
-        const page = await pdf.getPage(num);
-        const viewport = page.getViewport({ scale: 1.5 });
+      // Size placeholders using page 1 dimensions so scrollIntoView works immediately
+      const p1 = await pdf.getPage(1);
+      const vp1 = p1.getViewport({ scale: 1.5 });
+      const canvases = [];
+      const rendered = new Set();
+
+      for (let num = 1; num <= total; num++) {
         const canvas = document.createElement('canvas');
         canvas.id = 'page-' + num;
+        canvas.width = vp1.width;
+        canvas.height = vp1.height;
+        container.appendChild(canvas);
+        canvases.push(canvas);
+      }
+
+      async function renderPage(num) {
+        if (num < 1 || num > total || rendered.has(num)) return;
+        rendered.add(num);
+        const page = await pdf.getPage(num);
+        const viewport = page.getViewport({ scale: 1.5 });
+        const canvas = canvases[num - 1];
         canvas.width = viewport.width;
         canvas.height = viewport.height;
-        container.appendChild(canvas);
         await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
       }
 
-      const target = document.getElementById('page-${safePage}');
-      if (target) target.scrollIntoView();
+      // Jump immediately to saved page and render it first
+      bar.textContent = initialPage + ' / ' + total;
+      if (initialPage > 1 && canvases[initialPage - 1]) {
+        canvases[initialPage - 1].scrollIntoView();
+      }
 
+      let readyForScrollSave = false;
+      setTimeout(() => { readyForScrollSave = true; }, 500);
+
+      let saveTimer = null;
       window.addEventListener('scroll', () => {
-        const canvases = document.querySelectorAll('canvas');
         let current = 1;
-        canvases.forEach((c, idx) => {
-          if (c.getBoundingClientRect().top <= window.innerHeight * 0.4) current = idx + 1;
-        });
-        bar.textContent = current + ' / ' + pdf.numPages;
-        window.ReactNativeWebView.postMessage(JSON.stringify({
-          type: 'progress',
-          value: current,
-          label: 'Page ' + current + ' of ' + pdf.numPages
-        }));
+        for (let idx = 0; idx < canvases.length; idx++) {
+          if (canvases[idx].getBoundingClientRect().top <= window.innerHeight * 0.4) {
+            current = idx + 1;
+          }
+        }
+        bar.textContent = current + ' / ' + total;
+        renderPage(current);
+        renderPage(current + 1);
+        renderPage(current - 1);
+
+        if (!readyForScrollSave) return;
+        if (saveTimer) clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => {
+          window.ReactNativeWebView.postMessage(JSON.stringify({
+            type: 'progress',
+            value: current,
+            label: 'Page ' + current + ' of ' + total
+          }));
+        }, 250);
       });
+
+      // Render initial page + neighbors first, then rest in background
+      await renderPage(initialPage);
+      await renderPage(initialPage + 1);
+      await renderPage(initialPage - 1);
+      for (let num = 1; num <= total; num++) {
+        await renderPage(num);
+      }
     }).catch(err => {
       document.getElementById('bar').textContent = 'Error: ' + err.message;
     });

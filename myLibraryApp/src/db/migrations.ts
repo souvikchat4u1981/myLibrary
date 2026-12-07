@@ -218,4 +218,17 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 6,
+    name: 'add_cloud_softcopy_columns',
+    up: async (db) => {
+      for (const colDef of ['cloud_file_url TEXT', 'cloud_provider TEXT']) {
+        try {
+          await db.execAsync(`ALTER TABLE books ADD COLUMN ${colDef};`);
+        } catch {
+          // Column already exists
+        }
+      }
+    },
+  },
 ];

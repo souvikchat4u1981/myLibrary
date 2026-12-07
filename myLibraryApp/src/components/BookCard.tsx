@@ -43,7 +43,9 @@ export const BookCard = React.memo(function BookCard({
     setImgFailed(false);
   }, [coverUri]);
   const hasLocalSoftCopy = Boolean(book.digital_file_uri);
-  const hasAnySoftCopy = hasLocalSoftCopy || Boolean(book.digital_file_name);
+  const hasCloudSoftCopy = Boolean(book.cloud_file_url);
+  const hasReadableSoftCopy = hasLocalSoftCopy || hasCloudSoftCopy;
+  const hasAnySoftCopy = hasReadableSoftCopy || Boolean(book.digital_file_name);
   const fileType = book.digital_file_type?.toUpperCase();
 
   const statusMeta = getStatusMeta(
@@ -92,7 +94,7 @@ export const BookCard = React.memo(function BookCard({
                 <Text style={[styles.badgeText, { color: '#FFF' }]}>{fileType}</Text>
               </View>
             ) : null}
-            {hasLocalSoftCopy && onReadPress ? (
+            {hasReadableSoftCopy && onReadPress ? (
               <TouchableOpacity
                 onPress={() => onReadPress(book.book_id)}
                 style={[styles.gridReadBtn, { backgroundColor: theme.primary }]}
@@ -187,7 +189,8 @@ export const BookCard = React.memo(function BookCard({
                     { color: hasLocalSoftCopy ? theme.primary : theme.textMuted },
                   ]}
                 >
-                  {fileType} {hasLocalSoftCopy ? '• Offline' : '• Web'}
+                  {fileType}{' '}
+                  {hasLocalSoftCopy ? '• Offline' : hasCloudSoftCopy ? '• Cloud' : '• Web'}
                 </Text>
               </View>
             ) : hasAnySoftCopy ? (
@@ -210,7 +213,7 @@ export const BookCard = React.memo(function BookCard({
           </View>
         </View>
 
-        {hasLocalSoftCopy && onReadPress ? (
+        {hasReadableSoftCopy && onReadPress ? (
           <TouchableOpacity
             onPress={() => onReadPress(book.book_id)}
             style={[styles.readBtn, { backgroundColor: theme.primary }]}

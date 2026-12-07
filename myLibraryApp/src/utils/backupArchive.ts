@@ -1,6 +1,6 @@
 import { File, FileMode, Paths } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
-import JSZip from 'jszip';
+import { inflateSync, strFromU8 } from 'fflate';
 import { exportDatabaseAsJson, getDatabase, importPayloadIntoDb } from '../db/database';
 import { AUTHOR_IMAGES_DIR, BOOK_IMAGES_DIR, SOFTCOPY_DIR } from './mediaPaths';
 
@@ -280,6 +280,101 @@ export async function createFullBackupZip(
   return { uri: outFile.uri, imageCount: bookImgCount + authorImgCount, softCopyCount };
 }
 
+interface CentralEntry {
+  name: string;
+  method: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  localHeaderOffset: number;
+}
+
+async function readChunked(
+  handle: ReturnType<File['open']>,
+  offset: number,
+  length: number
+): Promise<Uint8Array> {
+  handle.offset = offset;
+  if (length <= 4 * 1024 * 1024) {
+    return handle.readBytes(length);
+  }
+  const out = new Uint8Array(length);
+  let pos = 0;
+  const CHUNK = 1024 * 1024;
+  while (pos < length) {
+    const part = await handle.readBytes(Math.min(CHUNK, length - pos));
+    if (part.length === 0) break;
+    out.set(part, pos);
+    pos += part.length;
+  }
+  return out;
+}
+
+async function parseZipCentralDirectory(
+  handle: ReturnType<File['open']>,
+  fileSize: number
+): Promise<CentralEntry[]> {
+  const tailLen = Math.min(fileSize, 65557);
+  const tailStart = fileSize - tailLen;
+  const tail = await readChunked(handle, tailStart, tailLen);
+  const dvTail = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
+
+  let eocdIdx = -1;
+  for (let i = tail.length - 22; i >= 0; i--) {
+    if (dvTail.getUint32(i, true) === 0x06054b50) {
+      eocdIdx = i;
+      break;
+    }
+  }
+  if (eocdIdx === -1) {
+    throw new Error('Invalid backup zip: End of Central Directory not found.');
+  }
+
+  const cdSize = dvTail.getUint32(eocdIdx + 12, true);
+  const cdOffset = dvTail.getUint32(eocdIdx + 16, true);
+  const cdBuf = await readChunked(handle, cdOffset, cdSize);
+  const dv = new DataView(cdBuf.buffer, cdBuf.byteOffset, cdBuf.byteLength);
+
+  const entries: CentralEntry[] = [];
+  let p = 0;
+  while (p + 46 <= cdBuf.length) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true);
+    const compressedSize = dv.getUint32(p + 20, true);
+    const uncompressedSize = dv.getUint32(p + 24, true);
+    const nameLen = dv.getUint16(p + 28, true);
+    const extraLen = dv.getUint16(p + 30, true);
+    const commentLen = dv.getUint16(p + 32, true);
+    const localHeaderOffset = dv.getUint32(p + 42, true);
+    const name = strFromU8(cdBuf.subarray(p + 46, p + 46 + nameLen));
+    entries.push({ name, method, compressedSize, uncompressedSize, localHeaderOffset });
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+async function readZipEntryBytes(
+  handle: ReturnType<File['open']>,
+  entry: CentralEntry
+): Promise<Uint8Array> {
+  const lfh = await readChunked(handle, entry.localHeaderOffset, 30);
+  const dv = new DataView(lfh.buffer, lfh.byteOffset, lfh.byteLength);
+  if (dv.getUint32(0, true) !== 0x04034b50) {
+    throw new Error(`Corrupt zip entry: ${entry.name}`);
+  }
+  const nameLen = dv.getUint16(26, true);
+  const extraLen = dv.getUint16(28, true);
+  const dataOffset = entry.localHeaderOffset + 30 + nameLen + extraLen;
+
+  const raw =
+    entry.compressedSize > 0
+      ? await readChunked(handle, dataOffset, entry.compressedSize)
+      : new Uint8Array(0);
+
+  if (entry.method === 0) return raw;
+  if (entry.method === 8) return inflateSync(raw);
+  throw new Error(`Unsupported zip compression method (${entry.method}) for ${entry.name}`);
+}
+
 export async function restoreBackupArchive(
   fileUri: string,
   fileName: string,
@@ -289,70 +384,87 @@ export async function restoreBackupArchive(
 
   if (lower.endsWith('.json')) {
     onProgress?.('Restoring database JSON...');
-    const content = await FileSystem.readAsStringAsync(fileUri);
+    let content: string;
+    try {
+      content = await FileSystem.readAsStringAsync(fileUri);
+    } catch {
+      const resp = await fetch(fileUri);
+      content = await resp.text();
+    }
     const parsed = JSON.parse(content);
     const db = await getDatabase();
     await importPayloadIntoDb(db, parsed);
     return { restoredImages: 0, restoredBooks: 0 };
   }
 
-  onProgress?.('Reading .zip backup...');
-  const zipBytes = await new File(fileUri).bytes();
-  const zip = await JSZip.loadAsync(zipBytes);
+  onProgress?.('Copying .zip backup to cache...');
+  const tempFile = new File(Paths.cache, `restore_tmp_${Date.now()}.zip`);
+  await FileSystem.copyAsync({ from: fileUri, to: tempFile.uri });
 
-  const dbFile = zip.file('database.json');
-  if (!dbFile) {
-    throw new Error('Invalid backup zip: database.json not found.');
-  }
+  const handle = tempFile.open(FileMode.ReadOnly);
+  try {
+    const fileSize = tempFile.size ?? 0;
+    onProgress?.('Reading .zip index...');
+    const allEntries = await parseZipCentralDirectory(handle, fileSize);
+    const entries = allEntries.filter((e) => !e.name.endsWith('/'));
 
-  onProgress?.('Restoring SQLite database...');
-  const dbText = await dbFile.async('string');
-  const db = await getDatabase();
-  await importPayloadIntoDb(db, JSON.parse(dbText));
-
-  await ensureDir(BOOK_IMAGES_DIR);
-  await ensureDir(AUTHOR_IMAGES_DIR);
-  await ensureDir(SOFTCOPY_DIR);
-
-  let restoredImages = 0;
-  let restoredBooks = 0;
-  const entries = Object.values(zip.files).filter((f) => !f.dir);
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    if (i % 25 === 0 || i === entries.length - 1) {
-      onProgress?.(`Restoring files (${i + 1}/${entries.length})...`);
+    const dbEntry = entries.find((e) => e.name === 'database.json');
+    if (!dbEntry) {
+      throw new Error('Invalid backup zip: database.json not found.');
     }
-    if (entry.name.startsWith('media/bookImages/')) {
-      const imgName = entry.name.replace('media/bookImages/', '');
-      if (!imgName) continue;
-      const bytes = await entry.async('uint8array');
-      const dest = new File(`${BOOK_IMAGES_DIR}${imgName}`);
-      dest.create({ overwrite: true });
-      dest.write(bytes);
-      restoredImages++;
-    } else if (entry.name.startsWith('media/authorImage/')) {
-      const imgName = entry.name.replace('media/authorImage/', '');
-      if (!imgName) continue;
-      const bytes = await entry.async('uint8array');
-      const dest = new File(`${AUTHOR_IMAGES_DIR}${imgName}`);
-      dest.create({ overwrite: true });
-      dest.write(bytes);
-      restoredImages++;
-    } else if (entry.name.startsWith('media/books/')) {
-      const fName = entry.name.replace('media/books/', '');
-      if (!fName) continue;
-      const bytes = await entry.async('uint8array');
-      const destUri = `${SOFTCOPY_DIR}${fName}`;
-      const dest = new File(destUri);
-      dest.create({ overwrite: true });
-      dest.write(bytes);
-      await db.runAsync(
-        'UPDATE books SET digital_file_uri = ? WHERE digital_file_uri LIKE ?',
-        [destUri, `%/${fName}`]
-      );
-      restoredBooks++;
-    }
-  }
 
-  return { restoredImages, restoredBooks };
+    onProgress?.('Restoring SQLite database...');
+    const dbBytes = await readZipEntryBytes(handle, dbEntry);
+    const dbText = strFromU8(dbBytes);
+    const db = await getDatabase();
+    await importPayloadIntoDb(db, JSON.parse(dbText));
+
+    await ensureDir(BOOK_IMAGES_DIR);
+    await ensureDir(AUTHOR_IMAGES_DIR);
+    await ensureDir(SOFTCOPY_DIR);
+
+    let restoredImages = 0;
+    let restoredBooks = 0;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (i % 25 === 0 || i === entries.length - 1) {
+        onProgress?.(`Restoring files (${i + 1}/${entries.length})...`);
+      }
+      if (entry.name.startsWith('media/bookImages/')) {
+        const imgName = entry.name.replace('media/bookImages/', '');
+        if (!imgName) continue;
+        const bytes = await readZipEntryBytes(handle, entry);
+        const dest = new File(`${BOOK_IMAGES_DIR}${imgName}`);
+        dest.create({ overwrite: true });
+        dest.write(bytes);
+        restoredImages++;
+      } else if (entry.name.startsWith('media/authorImage/')) {
+        const imgName = entry.name.replace('media/authorImage/', '');
+        if (!imgName) continue;
+        const bytes = await readZipEntryBytes(handle, entry);
+        const dest = new File(`${AUTHOR_IMAGES_DIR}${imgName}`);
+        dest.create({ overwrite: true });
+        dest.write(bytes);
+        restoredImages++;
+      } else if (entry.name.startsWith('media/books/')) {
+        const fName = entry.name.replace('media/books/', '');
+        if (!fName) continue;
+        const bytes = await readZipEntryBytes(handle, entry);
+        const destUri = `${SOFTCOPY_DIR}${fName}`;
+        const dest = new File(destUri);
+        dest.create({ overwrite: true });
+        dest.write(bytes);
+        await db.runAsync(
+          'UPDATE books SET digital_file_uri = ? WHERE digital_file_uri LIKE ?',
+          [destUri, `%/${fName}`]
+        );
+        restoredBooks++;
+      }
+    }
+
+    return { restoredImages, restoredBooks };
+  } finally {
+    handle.close();
+    FileSystem.deleteAsync(tempFile.uri, { idempotent: true }).catch(() => {});
+  }
 }

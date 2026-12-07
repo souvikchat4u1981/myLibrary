@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   Image,
   Modal,
   ScrollView,
@@ -22,9 +23,21 @@ import {
   deleteBook,
   deleteSoftCopy,
   getBookById,
+  linkCloudSoftCopy,
   moveWishlistToLibrary,
+  removeCloudSoftCopy,
   updateReadingProgress,
 } from '../services/bookService';
+import {
+  CloudBookFile,
+  detectCloudProvider,
+  extractGoogleDriveFolderId,
+  getCloudFolderUrls,
+  getSupabaseConfig,
+  inferFileTypeFromUrl,
+  listGoogleDriveFolderFiles,
+  searchSupabaseBucketFiles,
+} from '../utils/cloudFileService';
 import { addBorrow } from '../services/borrowService';
 import {
   addBookNote,
@@ -82,6 +95,59 @@ export function BookDetailScreen() {
   const [pendingLogStatus, setPendingLogStatus] = useState<Exclude<ReadingStatus, 'unread'> | null>(null);
   const [metaPublisher, setMetaPublisher] = useState('');
   const [metaTotalPages, setMetaTotalPages] = useState('');
+  const [cloudModal, setCloudModal] = useState(false);
+  const [cloudUrlInput, setCloudUrlInput] = useState('');
+  const [cloudFileType, setCloudFileType] = useState<'pdf' | 'epub'>('pdf');
+  const [cloudTab, setCloudTab] = useState<'search' | 'link'>('search');
+  const [cloudSearchQuery, setCloudSearchQuery] = useState('');
+  const [cloudAllDriveFiles, setCloudAllDriveFiles] = useState<CloudBookFile[] | null>(null);
+  const [cloudSearchResults, setCloudSearchResults] = useState<(CloudBookFile & { provider: string })[]>([]);
+  const [cloudSearching, setCloudSearching] = useState(false);
+  const [cloudReady, setCloudReady] = useState(false);
+
+  const runCloudSearch = async (q: string, overrideFolderUrl?: string) => {
+    setCloudSearching(true);
+    try {
+      const results: (CloudBookFile & { provider: string })[] = [];
+      const [cfg, savedFolders] = await Promise.all([
+        getSupabaseConfig(),
+        overrideFolderUrl ? Promise.resolve([overrideFolderUrl]) : getCloudFolderUrls(),
+      ]);
+
+      const validFolders = savedFolders.filter((u) => Boolean(extractGoogleDriveFolderId(u)));
+      if (validFolders.length > 0) {
+        let driveFiles: CloudBookFile[];
+        if (cloudAllDriveFiles && !overrideFolderUrl) {
+          driveFiles = cloudAllDriveFiles;
+        } else {
+          const allLists = await Promise.all(
+            validFolders.map((u) => listGoogleDriveFolderFiles(u).catch(() => []))
+          );
+          driveFiles = allLists.flat();
+          if (!overrideFolderUrl) setCloudAllDriveFiles(driveFiles);
+        }
+        const ql = q.trim().toLowerCase();
+        for (const f of driveFiles) {
+          if (!ql || f.name.toLowerCase().includes(ql)) {
+            results.push({ ...f, provider: 'gdrive' });
+          }
+        }
+      }
+
+      if (cfg && !overrideFolderUrl) {
+        const supaFiles = await searchSupabaseBucketFiles(q);
+        for (const f of supaFiles) {
+          results.push({ ...f, provider: 'supabase' });
+        }
+      }
+
+      setCloudSearchResults(results);
+    } catch (e: any) {
+      Alert.alert('Cloud Search Error', e?.message ?? 'Failed to list files.');
+    } finally {
+      setCloudSearching(false);
+    }
+  };
   const [reviewInput, setReviewInput] = useState('');
 
   const [noteModal, setNoteModal] = useState(false);
@@ -554,25 +620,104 @@ export function BookDetailScreen() {
                   </TouchableOpacity>
                 </View>
               </View>
+            ) : book.cloud_file_url ? (
+              <View>
+                <View style={[styles.fileBox, { backgroundColor: theme.cardAlt }]}>
+                  <Ionicons name="cloud-done-outline" size={22} color={theme.primary} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.fileName, { color: theme.text }]} numberOfLines={1}>
+                      Cloud {book.digital_file_type?.toUpperCase() || 'File'} ({book.cloud_provider || 'url'})
+                    </Text>
+                    <Text style={[styles.fileMeta, { color: theme.textMuted }]} numberOfLines={1}>
+                      {book.cloud_file_url}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.rowGap}>
+                  <TouchableOpacity
+                    onPress={() => navigation.navigate('BookReader', { bookId: book.book_id })}
+                    style={[styles.primaryBtn, { backgroundColor: theme.primary, flex: 1 }]}
+                  >
+                    <Ionicons name="book-outline" size={18} color="#FFF" />
+                    <Text style={styles.btnText}>
+                      Read {book.digital_file_type?.toUpperCase() || 'File'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => {
+                      Alert.alert('Remove Cloud Link', 'Unlink this cloud file from the book?', [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Remove',
+                          style: 'destructive',
+                          onPress: async () => {
+                            await removeCloudSoftCopy(book.book_id);
+                            loadBook();
+                          },
+                        },
+                      ]);
+                    }}
+                    style={[styles.outlineBtn, { borderColor: theme.danger }]}
+                  >
+                    <Ionicons name="unlink-outline" size={18} color={theme.danger} />
+                  </TouchableOpacity>
+                </View>
+              </View>
             ) : (
               <View>
                 {book.digital_file_name ? (
                   <Text style={[styles.fileMeta, { color: theme.warning, marginBottom: 8 }]}>
-                    Web filename recorded: {book.digital_file_name} (attach file on this phone to read offline)
+                    Web filename recorded: {book.digital_file_name} (attach from phone or link cloud)
                   </Text>
                 ) : (
                   <Text style={[styles.fileMeta, { color: theme.textMuted, marginBottom: 8 }]}>
                     No PDF or EPUB attached yet.
                   </Text>
                 )}
-                <TouchableOpacity
-                  onPress={handleAttach}
-                  disabled={busy}
-                  style={[styles.primaryBtn, { backgroundColor: theme.primary }]}
-                >
-                  <Ionicons name="cloud-upload-outline" size={18} color="#FFF" />
-                  <Text style={styles.btnText}>Attach PDF / EPUB</Text>
-                </TouchableOpacity>
+                <View style={styles.rowGap}>
+                  <TouchableOpacity
+                    onPress={handleAttach}
+                    disabled={busy}
+                    style={[styles.primaryBtn, { backgroundColor: theme.primary, flex: 1 }]}
+                  >
+                    <Ionicons name="phone-portrait-outline" size={17} color="#FFF" />
+                    <Text style={styles.btnText}>From Phone</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={async () => {
+                      setCloudUrlInput(book.cloud_file_url ?? '');
+                      setCloudFileType(
+                        book.digital_file_type === 'epub' ||
+                          book.digital_file_name?.toLowerCase().endsWith('.epub')
+                          ? 'epub'
+                          : 'pdf'
+                      );
+                      const [cfg, folderUrls] = await Promise.all([
+                        getSupabaseConfig(),
+                        getCloudFolderUrls(),
+                      ]);
+                      const hasCloudSource = Boolean(
+                        cfg || folderUrls.some((u) => Boolean(extractGoogleDriveFolderId(u)))
+                      );
+                      setCloudReady(hasCloudSource);
+                      setCloudTab(hasCloudSource ? 'search' : 'link');
+                      setCloudAllDriveFiles(null);
+                      const initialQ = (book.book_name_in_english || book.book_name || '').trim();
+                      setCloudSearchQuery(initialQ);
+                      setCloudModal(true);
+                      if (hasCloudSource) runCloudSearch(initialQ);
+                    }}
+                    disabled={busy}
+                    style={[styles.outlineBtn, { borderColor: theme.primary, flex: 1 }]}
+                  >
+                    <Ionicons name="cloud-outline" size={17} color={theme.primary} />
+                    <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 13 }}>
+                      From Cloud
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             )}
           </View>
@@ -822,6 +967,213 @@ export function BookDetailScreen() {
                 <Text style={styles.btnText}>Save & Log</Text>
               </TouchableOpacity>
             </View>
+          </View>
+        </View>
+      </Modal>
+      {/* Link Cloud Soft Copy Modal */}
+      <Modal visible={cloudModal} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card, maxHeight: '82%' }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                Link Cloud PDF / EPUB
+              </Text>
+              <TouchableOpacity onPress={() => setCloudModal(false)}>
+                <Ionicons name="close" size={22} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+              {(
+                [
+                  { key: 'search', label: 'Search Cloud / Folder' },
+                  { key: 'link', label: 'Paste File / Folder Link' },
+                ] as const
+              ).map((t) => {
+                const active = cloudTab === t.key;
+                return (
+                  <TouchableOpacity
+                    key={t.key}
+                    onPress={() => setCloudTab(t.key)}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 8,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      alignItems: 'center',
+                      backgroundColor: active ? theme.primary : theme.cardAlt,
+                      borderColor: active ? theme.primary : theme.border,
+                    }}
+                  >
+                    <Text style={{ color: active ? '#FFF' : theme.text, fontWeight: '700', fontSize: 12 }}>
+                      {t.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {cloudTab === 'search' ? (
+              !cloudReady ? (
+                <View style={{ paddingVertical: 14 }}>
+                  <Text style={{ color: theme.textMuted, fontSize: 13, textAlign: 'center' }}>
+                    No cloud folder or bucket saved yet. Set a Google Drive Folder or Supabase Bucket in Settings → Cloud Books Storage, or paste a folder/file link in the next tab.
+                  </Text>
+                </View>
+              ) : (
+                <View>
+                  <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+                    <TextInput
+                      value={cloudSearchQuery}
+                      onChangeText={(txt) => {
+                        setCloudSearchQuery(txt);
+                        if (cloudAllDriveFiles) {
+                          const ql = txt.trim().toLowerCase();
+                          setCloudSearchResults(
+                            cloudAllDriveFiles
+                              .filter((f) => !ql || f.name.toLowerCase().includes(ql))
+                              .map((f) => ({ ...f, provider: 'gdrive' }))
+                          );
+                        }
+                      }}
+                      onSubmitEditing={() => runCloudSearch(cloudSearchQuery)}
+                      placeholder="Search filename in Drive / Supabase..."
+                      placeholderTextColor={theme.textMuted}
+                      style={[styles.input, { flex: 1, color: theme.text, borderColor: theme.border }]}
+                    />
+                    <TouchableOpacity
+                      onPress={() => runCloudSearch(cloudSearchQuery)}
+                      style={[styles.primaryBtn, { backgroundColor: theme.primary, paddingHorizontal: 14 }]}
+                    >
+                      <Ionicons name="search" size={18} color="#FFF" />
+                    </TouchableOpacity>
+                  </View>
+                  {cloudSearching ? (
+                    <ActivityIndicator color={theme.primary} style={{ marginVertical: 20 }} />
+                  ) : (
+                    <FlatList
+                      data={cloudSearchResults}
+                      keyExtractor={(item) => `${item.provider}-${item.url}`}
+                      style={{ maxHeight: 260 }}
+                      renderItem={({ item }) => (
+                        <TouchableOpacity
+                          onPress={async () => {
+                            await linkCloudSoftCopy(book.book_id, item.url, item.fileType, item.provider);
+                            setCloudModal(false);
+                            loadBook();
+                          }}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 10,
+                            paddingVertical: 10,
+                            borderBottomWidth: 0.5,
+                            borderColor: theme.border,
+                          }}
+                        >
+                          <Ionicons
+                            name={item.provider === 'gdrive' ? 'logo-google' : 'cloud-outline'}
+                            size={18}
+                            color={theme.primary}
+                          />
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ color: theme.text, fontWeight: '600', fontSize: 13 }} numberOfLines={2}>
+                              {item.name}
+                            </Text>
+                            <Text style={{ color: theme.textMuted, fontSize: 11 }}>
+                              {item.fileType.toUpperCase()} • {item.provider}
+                              {item.size ? ` • ${formatBytes(item.size)}` : ''}
+                            </Text>
+                          </View>
+                          <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 12 }}>Link</Text>
+                        </TouchableOpacity>
+                      )}
+                      ListEmptyComponent={
+                        <Text style={{ color: theme.textMuted, textAlign: 'center', marginVertical: 20, fontSize: 12 }}>
+                          No matching PDF/EPUB files found. Clear search & tap search icon to list all files.
+                        </Text>
+                      }
+                    />
+                  )}
+                </View>
+              )
+            ) : (
+              <View>
+                <Text style={{ color: theme.textMuted, fontSize: 12, marginBottom: 10 }}>
+                  Paste a file link (Drive, OneDrive, Supabase, R2, Dropbox) OR a shared Google Drive folder link to browse its files.
+                </Text>
+                <TextInput
+                  value={cloudUrlInput}
+                  onChangeText={(txt) => {
+                    setCloudUrlInput(txt);
+                    const inferred = inferFileTypeFromUrl(txt);
+                    if (inferred) setCloudFileType(inferred);
+                  }}
+                  placeholder="https://drive.google.com/..."
+                  placeholderTextColor={theme.textMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[styles.input, { color: theme.text, borderColor: theme.border, marginBottom: 12 }]}
+                />
+                {!extractGoogleDriveFolderId(cloudUrlInput) ? (
+                  <View style={{ flexDirection: 'row', gap: 8, marginBottom: 16 }}>
+                    {(['pdf', 'epub'] as const).map((ft) => {
+                      const active = cloudFileType === ft;
+                      return (
+                        <TouchableOpacity
+                          key={ft}
+                          onPress={() => setCloudFileType(ft)}
+                          style={{
+                            flex: 1,
+                            paddingVertical: 9,
+                            borderRadius: 8,
+                            borderWidth: 1,
+                            alignItems: 'center',
+                            backgroundColor: active ? theme.primary : theme.cardAlt,
+                            borderColor: active ? theme.primary : theme.border,
+                          }}
+                        >
+                          <Text style={{ color: active ? '#FFF' : theme.text, fontWeight: '700', fontSize: 13 }}>
+                            {ft.toUpperCase()}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                ) : null}
+                <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12 }}>
+                  <TouchableOpacity onPress={() => setCloudModal(false)} style={{ padding: 10 }}>
+                    <Text style={{ color: theme.textMuted }}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={async () => {
+                      const u = cloudUrlInput.trim();
+                      if (!u.startsWith('http://') && !u.startsWith('https://')) {
+                        Alert.alert('Invalid URL', 'Please enter a valid https:// link.');
+                        return;
+                      }
+                      if (extractGoogleDriveFolderId(u)) {
+                        setCloudReady(true);
+                        setCloudTab('search');
+                        const q = (book.book_name_in_english || book.book_name || '').trim();
+                        setCloudSearchQuery(q);
+                        runCloudSearch(q, u);
+                        return;
+                      }
+                      const prov = detectCloudProvider(u);
+                      await linkCloudSoftCopy(book.book_id, u, cloudFileType, prov);
+                      setCloudModal(false);
+                      loadBook();
+                    }}
+                    style={[styles.primaryBtn, { backgroundColor: theme.primary, paddingHorizontal: 18 }]}
+                  >
+                    <Text style={styles.btnText}>
+                      {extractGoogleDriveFolderId(cloudUrlInput) ? 'Open Folder' : 'Save Link'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
           </View>
         </View>
       </Modal>

@@ -33,7 +33,7 @@ export async function searchBooks(
   }
 
   if (filters.hasSoftCopy) {
-    where.push("(b.digital_file_uri IS NOT NULL OR (b.digital_file_name IS NOT NULL AND b.digital_file_name != ''))");
+    where.push("(b.digital_file_uri IS NOT NULL OR b.cloud_file_url IS NOT NULL OR (b.digital_file_name IS NOT NULL AND b.digital_file_name != ''))");
   }
 
   if (filters.fileType) {
@@ -251,7 +251,7 @@ export async function attachSoftCopy(bookId: number): Promise<{
 }> {
   const result = await DocumentPicker.getDocumentAsync({
     type: ['application/pdf', 'application/epub+zip', '*/*'],
-    copyToCacheDirectory: true,
+    copyToCacheDirectory: false,
   });
 
   if (result.canceled || !result.assets?.length) {
@@ -294,6 +294,36 @@ export async function attachSoftCopy(bookId: number): Promise<{
   );
 
   return { attached: true, fileName: asset.name, fileType, size: fileSize };
+}
+
+export async function linkCloudSoftCopy(
+  bookId: number,
+  cloudUrl: string,
+  fileType: 'pdf' | 'epub',
+  provider: string
+): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `UPDATE books SET
+      cloud_file_url = ?,
+      cloud_provider = ?,
+      digital_file_type = ?,
+      updated_at = datetime('now')
+     WHERE book_id = ?`,
+    [cloudUrl.trim(), provider, fileType, bookId]
+  );
+}
+
+export async function removeCloudSoftCopy(bookId: number): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `UPDATE books SET
+      cloud_file_url = NULL,
+      cloud_provider = NULL,
+      updated_at = datetime('now')
+     WHERE book_id = ?`,
+    [bookId]
+  );
 }
 
 export async function deleteSoftCopy(bookId: number): Promise<void> {

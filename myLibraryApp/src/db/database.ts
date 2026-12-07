@@ -130,8 +130,9 @@ export async function importPayloadIntoDb(
           book_id, book_name, shelf_id, author, publication, format, description,
           language, price, genere, publishing_year, image, isbn, purchase_date,
           book_name_in_english, copy, digital_file_name, digital_file_uri,
-          digital_file_size, digital_file_type, reading_progress, reading_status, is_wishlist
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          digital_file_size, digital_file_type, cloud_file_url, cloud_provider,
+          reading_progress, reading_status, is_wishlist
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           b.book_id,
           b.book_name,
@@ -153,6 +154,8 @@ export async function importPayloadIntoDb(
           b.digital_file_uri ?? null,
           b.digital_file_size ?? 0,
           fileType,
+          b.cloud_file_url ?? null,
+          b.cloud_provider ?? null,
           b.reading_progress ?? null,
           b.reading_status ?? 'unread',
           b.is_wishlist ?? 0,

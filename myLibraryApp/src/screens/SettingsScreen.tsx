@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -33,6 +33,14 @@ import {
   ImportResult,
 } from '../utils/mediaPaths';
 import { importPostgresSqlDump } from '../utils/pgSqlImport';
+import {
+  clearCloudBookCache,
+  extractGoogleDriveFolderId,
+  getCloudFolderUrls,
+  getSupabaseConfig,
+  saveCloudFolderUrls,
+  saveSupabaseConfig,
+} from '../utils/cloudFileService';
 
 export function SettingsScreen() {
   const { theme, isDark, toggleTheme, colorKey, setColorKey } = useTheme();
@@ -51,6 +59,26 @@ export function SettingsScreen() {
   const [ghBranch, setGhBranch] = useState('main');
   const [sqlModalOpen, setSqlModalOpen] = useState(false);
   const [sqlDriveUrl, setSqlDriveUrl] = useState('');
+  const [supaModalOpen, setSupaModalOpen] = useState(false);
+  const [supaUrl, setSupaUrl] = useState('');
+  const [supaKey, setSupaKey] = useState('');
+  const [supaBucket, setSupaBucket] = useState('books');
+  const [supaConfigured, setSupaConfigured] = useState(false);
+  const [driveFolderModalOpen, setDriveFolderModalOpen] = useState(false);
+  const [driveFolderUrls, setDriveFolderUrls] = useState<string[]>([]);
+  const [newDriveFolderUrl, setNewDriveFolderUrl] = useState('');
+
+  useEffect(() => {
+    getSupabaseConfig().then((cfg) => {
+      if (cfg) {
+        setSupaUrl(cfg.url);
+        setSupaKey(cfg.key);
+        setSupaBucket(cfg.bucket);
+        setSupaConfigured(true);
+      }
+    });
+    getCloudFolderUrls().then(setDriveFolderUrls);
+  }, []);
 
   const handleExportBackup = async () => {
     try {
@@ -102,6 +130,7 @@ export function SettingsScreen() {
     try {
       const res = await DocumentPicker.getDocumentAsync({
         type: ['application/zip', 'application/json', '*/*'],
+        copyToCacheDirectory: false,
       });
       if (res.canceled || !res.assets?.length) return;
       setBusy(true);
@@ -129,7 +158,7 @@ export function SettingsScreen() {
     try {
       const res = await DocumentPicker.getDocumentAsync({
         type: '*/*',
-        copyToCacheDirectory: true,
+        copyToCacheDirectory: false,
       });
       if (res.canceled || !res.assets?.length) return;
       const asset = res.assets[0];
@@ -454,6 +483,49 @@ export function SettingsScreen() {
       </View>
 
       <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+        <Text style={[styles.section, { color: theme.text }]}>Cloud Books Storage</Text>
+        <Text style={[styles.sub, { color: theme.textMuted, marginBottom: 10 }]}>
+          {supaConfigured || driveFolderUrls.length > 0
+            ? `Connected: ${[
+                driveFolderUrls.length > 0 ? `${driveFolderUrls.length} Drive Folder${driveFolderUrls.length > 1 ? 's' : ''}` : '',
+                supaConfigured ? `Supabase (${supaBucket})` : '',
+              ]
+                .filter(Boolean)
+                .join(' + ')}`
+            : 'Save Google Drive Folder links or a Supabase Bucket once to search & read books directly.'}
+        </Text>
+        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
+          <TouchableOpacity
+            onPress={() => setDriveFolderModalOpen(true)}
+            style={[styles.outlineBtn, { borderColor: theme.primary, flex: 1 }]}
+          >
+            <Ionicons name="folder-open-outline" size={16} color={theme.primary} />
+            <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 12 }}>
+              {driveFolderUrls.length > 0 ? `Drive Folders (${driveFolderUrls.length})` : 'Drive Folders'}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setSupaModalOpen(true)}
+            style={[styles.outlineBtn, { borderColor: theme.primary, flex: 1 }]}
+          >
+            <Ionicons name="cloud-outline" size={16} color={theme.primary} />
+            <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 12 }}>
+              {supaConfigured ? 'Edit Supabase' : 'Setup Supabase'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+        <TouchableOpacity
+          onPress={async () => {
+            await clearCloudBookCache();
+            Alert.alert('Cache Cleared', 'Downloaded cloud book cache cleared.');
+          }}
+          style={[styles.outlineBtn, { borderColor: theme.border }]}
+        >
+          <Text style={{ color: theme.textMuted, fontWeight: '600', fontSize: 12 }}>Clear Cloud Reader Cache</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
         <Text style={[styles.section, { color: theme.text }]}>Database Configuration</Text>
         <Text style={[styles.sub, { color: theme.textMuted }]}>
           App Version: v{appConfig.expo.version}
@@ -469,6 +541,146 @@ export function SettingsScreen() {
       <Text style={{ color: theme.textMuted, fontSize: 12, textAlign: 'center', marginTop: 4, marginBottom: 8 }}>
         My Library v{appConfig.expo.version} • Made by Souvik
       </Text>
+
+      {/* Google Drive Folder Config Modal */}
+      <Modal visible={driveFolderModalOpen} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card, maxHeight: '80%' }]}>
+            <Text style={[styles.section, { color: theme.text }]}>Google Drive Books Folders</Text>
+            <Text style={[styles.sub, { color: theme.textMuted, marginBottom: 10 }]}>
+              Add one or more shared Google Drive folder links (&quot;Anyone with the link&quot;). Search will look across all of them.
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+              <TextInput
+                value={newDriveFolderUrl}
+                onChangeText={setNewDriveFolderUrl}
+                placeholder="https://drive.google.com/drive/folders/..."
+                placeholderTextColor={theme.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={[styles.input, { flex: 1, color: theme.text, borderColor: theme.border }]}
+              />
+              <TouchableOpacity
+                onPress={async () => {
+                  const u = newDriveFolderUrl.trim();
+                  if (!extractGoogleDriveFolderId(u)) {
+                    Alert.alert('Invalid Folder Link', 'Please paste a valid Google Drive folder URL (/drive/folders/...).');
+                    return;
+                  }
+                  const updated = Array.from(new Set([...driveFolderUrls, u]));
+                  setDriveFolderUrls(updated);
+                  setNewDriveFolderUrl('');
+                  await saveCloudFolderUrls(updated);
+                }}
+                style={[styles.btn, { backgroundColor: theme.primary, paddingHorizontal: 14 }]}
+              >
+                <Text style={styles.btnText}>Add</Text>
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={{ maxHeight: 200 }}>
+              {driveFolderUrls.map((u, idx) => (
+                <View
+                  key={`${u}-${idx}`}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 8,
+                    paddingVertical: 8,
+                    borderBottomWidth: 0.5,
+                    borderColor: theme.border,
+                  }}
+                >
+                  <Ionicons name="folder-outline" size={16} color={theme.primary} />
+                  <Text style={{ color: theme.text, fontSize: 12, flex: 1 }} numberOfLines={1}>
+                    {u}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={async () => {
+                      const updated = driveFolderUrls.filter((_, i) => i !== idx);
+                      setDriveFolderUrls(updated);
+                      await saveCloudFolderUrls(updated);
+                    }}
+                  >
+                    <Ionicons name="trash-outline" size={16} color={theme.danger} />
+                  </TouchableOpacity>
+                </View>
+              ))}
+              {driveFolderUrls.length === 0 ? (
+                <Text style={{ color: theme.textMuted, fontSize: 12, textAlign: 'center', paddingVertical: 12 }}>
+                  No Drive folders added yet.
+                </Text>
+              ) : null}
+            </ScrollView>
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 14 }}>
+              <TouchableOpacity
+                onPress={() => setDriveFolderModalOpen(false)}
+                style={[styles.btn, { backgroundColor: theme.primary, paddingHorizontal: 18 }]}
+              >
+                <Text style={styles.btnText}>Done</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Supabase Storage Config Modal */}
+      <Modal visible={supaModalOpen} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.section, { color: theme.text }]}>Supabase Storage Setup</Text>
+            <Text style={[styles.sub, { color: theme.textMuted, marginBottom: 10 }]}>
+              Enter your Supabase Project URL, Anon/Service Key, and Storage Bucket name.
+            </Text>
+            <TextInput
+              value={supaUrl}
+              onChangeText={setSupaUrl}
+              placeholder="https://xxxx.supabase.co"
+              placeholderTextColor={theme.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+            />
+            <TextInput
+              value={supaKey}
+              onChangeText={setSupaKey}
+              placeholder="Supabase Anon / API Key"
+              placeholderTextColor={theme.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[styles.input, { color: theme.text, borderColor: theme.border, marginTop: 8 }]}
+            />
+            <TextInput
+              value={supaBucket}
+              onChangeText={setSupaBucket}
+              placeholder="Bucket name (e.g. books)"
+              placeholderTextColor={theme.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[styles.input, { color: theme.text, borderColor: theme.border, marginTop: 8 }]}
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 16 }}>
+              <TouchableOpacity onPress={() => setSupaModalOpen(false)} style={{ padding: 10 }}>
+                <Text style={{ color: theme.textMuted }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={async () => {
+                  if (!supaUrl.trim() || !supaKey.trim() || !supaBucket.trim()) {
+                    Alert.alert('Required', 'URL, Key, and Bucket name are required.');
+                    return;
+                  }
+                  await saveSupabaseConfig({ url: supaUrl, key: supaKey, bucket: supaBucket });
+                  setSupaConfigured(true);
+                  setSupaModalOpen(false);
+                  Alert.alert('Saved', 'Supabase Storage configured.');
+                }}
+                style={[styles.btn, { backgroundColor: theme.primary, paddingHorizontal: 18 }]}
+              >
+                <Text style={styles.btnText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* SQL Import Modal (Drive File Picker or Drive Link) */}
       <Modal visible={sqlModalOpen} transparent animationType="fade">

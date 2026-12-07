@@ -35,6 +35,8 @@ export interface Book {
   digital_file_uri: string | null;
   digital_file_size: number;
   digital_file_type: 'pdf' | 'epub' | null;
+  cloud_file_url?: string | null;
+  cloud_provider?: string | null;
   reading_progress: string | null;
   reading_status: ReadingStatus;
   is_wishlist: number;
