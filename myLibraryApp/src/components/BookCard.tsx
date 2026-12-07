@@ -19,7 +19,7 @@ function getStatusMeta(status: ReadingStatus | undefined, hasReadingLog: boolean
     case 'completed':
       return { label: 'Completed', bg: theme.successLight, fg: theme.success };
     case 'paused':
-      return { label: 'Paused', bg: '#FEF08A', fg: '#854D0E' };
+      return { label: 'Paused', bg: theme.pausedLight, fg: theme.paused };
     case 'gave_up':
       return { label: 'Gave Up', bg: theme.dangerLight, fg: theme.danger };
     default:

@@ -96,6 +96,8 @@ export const lightTheme = {
   successLight: '#DCFCE7',
   warning: '#D97706',
   warningLight: '#FEF3C7',
+  paused: '#854D0E',
+  pausedLight: '#FEF08A',
   danger: '#DC2626',
   dangerLight: '#FEE2E2',
 };
@@ -114,6 +116,8 @@ export const darkTheme: typeof lightTheme = {
   successLight: '#14532D',
   warning: '#FBBF24',
   warningLight: '#78350F',
+  paused: '#FDE047',
+  pausedLight: '#713F12',
   danger: '#F87171',
   dangerLight: '#7F1D1D',
 };

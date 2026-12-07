@@ -7,6 +7,7 @@ import {
   FlatList,
   Image,
   Modal,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -49,6 +50,7 @@ export function ShelvesScreen() {
   const [shelfName, setShelfName] = useState('');
   const [failedImages, setFailedImages] = useState<Record<number, boolean>>({});
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('grid');
+  const [refreshing, setRefreshing] = useState(false);
 
   const currentParentId = breadcrumbs[breadcrumbs.length - 1].id;
   const flatListRef = useRef<FlatList<BookShelf>>(null);
@@ -281,6 +283,18 @@ export function ShelvesScreen() {
         onScroll={(e) => {
           scrollOffsetsRef.current[currentParentId] = e.nativeEvent.contentOffset.y;
         }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={async () => {
+              setRefreshing(true);
+              await loadData(false, false);
+              setRefreshing(false);
+            }}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
+          />
+        }
         onEndReached={loadMoreShelvesOrBooks}
         onEndReachedThreshold={0.4}
         renderItem={({ item }) => {

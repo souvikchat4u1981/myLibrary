@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   FlatList,
   Modal,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -371,6 +372,14 @@ export function LibraryScreen() {
             if (scrollStopTimerRef.current) clearTimeout(scrollStopTimerRef.current);
             setIsScrolling(false);
           }}
+          refreshControl={
+            <RefreshControl
+              refreshing={loading}
+              onRefresh={() => loadBooks(true, undefined, undefined, false)}
+              tintColor={theme.primary}
+              colors={[theme.primary]}
+            />
+          }
           onEndReached={() => {
             if (!loadingMore && books.length < total) {
               loadBooks(false);

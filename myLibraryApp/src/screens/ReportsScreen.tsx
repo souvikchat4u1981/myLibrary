@@ -3,6 +3,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -119,6 +120,14 @@ export function ReportsScreen() {
       <ScrollView
         style={[styles.container, { marginTop: -48, zIndex: 2 }]}
         contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 4, paddingBottom: 40 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={loading}
+            onRefresh={loadReports}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
+          />
+        }
       >
       {summary ? (
         <View style={styles.grid}>
