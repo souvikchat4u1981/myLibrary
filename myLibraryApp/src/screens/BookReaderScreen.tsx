@@ -3,14 +3,8 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import { useTheme } from '../context/ThemeContext';
 import { getBookById, updateReadingProgress } from '../services/bookService';
@@ -20,6 +14,7 @@ const ReaderWebView = WebView as unknown as React.ComponentType<any>;
 
 export function BookReaderScreen() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const bookId: number = route.params.bookId;
@@ -120,7 +115,12 @@ export function BookReaderScreen() {
       />
 
       {/* Bottom Reader Controls */}
-      <View style={[styles.toolbar, { backgroundColor: theme.card, borderColor: theme.border }]}>
+      <View
+        style={[
+          styles.toolbar,
+          { backgroundColor: theme.card, borderColor: theme.border, paddingBottom: Math.max(10, insets.bottom) },
+        ]}
+      >
         {book?.digital_file_type === 'epub' ? (
           <>
             <TouchableOpacity onPress={() => sendCommand({ type: 'prev' })} style={styles.toolBtn}>

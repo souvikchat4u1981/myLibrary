@@ -13,23 +13,53 @@ export interface ReadingStats {
 
 export async function getReadingLogs(monthPrefix?: string): Promise<ReadingLogEntry[]> {
   const db = await getDatabase();
-  if (monthPrefix) {
-    return db.getAllAsync<ReadingLogEntry>(
-      `SELECT rl.*, b.book_name, b.author, b.image, b.rating
-       FROM reading_log rl
-       LEFT JOIN books b ON b.book_id = rl.book_id
-       WHERE rl.reading_date LIKE ?
-       ORDER BY rl.reading_date DESC, rl.reading_id DESC`,
-      [`${monthPrefix}%`]
-    );
-  }
-  return db.getAllAsync<ReadingLogEntry>(
-    `SELECT rl.*, b.book_name, b.author, b.image, b.rating
-     FROM reading_log rl
-     LEFT JOIN books b ON b.book_id = rl.book_id
-     ORDER BY rl.reading_date DESC, rl.reading_id DESC
-     LIMIT 100`
+  const rows = monthPrefix
+    ? await db.getAllAsync<ReadingLogEntry>(
+        `SELECT rl.*, b.book_name, b.author, b.image, b.rating
+         FROM reading_log rl
+         LEFT JOIN books b ON b.book_id = rl.book_id
+         WHERE rl.reading_date LIKE ?
+         ORDER BY rl.reading_date DESC, rl.reading_id DESC`,
+        [`${monthPrefix}%`]
+      )
+    : await db.getAllAsync<ReadingLogEntry>(
+        `SELECT rl.*, b.book_name, b.author, b.image, b.rating
+         FROM reading_log rl
+         LEFT JOIN books b ON b.book_id = rl.book_id
+         ORDER BY rl.reading_date DESC, rl.reading_id DESC
+         LIMIT 100`
+      );
+
+  // Compute 1st Read, 2nd Read, ... for completed entries
+  const completedRows = await db.getAllAsync<{ reading_id: number; book_id: number }>(
+    `SELECT reading_id, book_id FROM reading_log
+     WHERE LOWER(status) LIKE '%complet%' OR LOWER(status) LIKE '%finish%'
+     ORDER BY reading_date ASC, reading_id ASC`
   );
+  const countByBook: Record<number, number> = {};
+  const readNumByLogId: Record<number, number> = {};
+  for (const cr of completedRows) {
+    countByBook[cr.book_id] = (countByBook[cr.book_id] ?? 0) + 1;
+    readNumByLogId[cr.reading_id] = countByBook[cr.book_id];
+  }
+
+  return rows.map((r) => ({
+    ...r,
+    read_number: readNumByLogId[r.reading_id],
+  }));
+}
+
+export async function getBookCompletedInfo(
+  bookId: number
+): Promise<{ count: number; lastDate: string | null }> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ cnt: number; lastDate: string | null }>(
+    `SELECT COUNT(*) as cnt, MAX(reading_date) as lastDate
+     FROM reading_log
+     WHERE book_id = ? AND (LOWER(status) LIKE '%complet%' OR LOWER(status) LIKE '%finish%')`,
+    [bookId]
+  );
+  return { count: row?.cnt ?? 0, lastDate: row?.lastDate ?? null };
 }
 
 export async function addReadingLog(entry: {
@@ -315,8 +345,16 @@ export async function updateBookProgressAndRating(
   review: string | null
 ): Promise<void> {
   const db = await getDatabase();
-  await db.runAsync(
-    `UPDATE books SET current_page = ?, total_pages = ?, rating = ?, review = ?, updated_at = datetime('now') WHERE book_id = ?`,
-    [currentPage, totalPages, rating, review, bookId]
-  );
+  const isNowComplete = totalPages > 0 && currentPage >= totalPages;
+  if (isNowComplete) {
+    await db.runAsync(
+      `UPDATE books SET current_page = ?, total_pages = ?, rating = ?, review = ?, reading_status = 'completed', updated_at = datetime('now') WHERE book_id = ?`,
+      [currentPage, totalPages, rating, review, bookId]
+    );
+  } else {
+    await db.runAsync(
+      `UPDATE books SET current_page = ?, total_pages = ?, rating = ?, review = ?, updated_at = datetime('now') WHERE book_id = ?`,
+      [currentPage, totalPages, rating, review, bookId]
+    );
+  }
 }

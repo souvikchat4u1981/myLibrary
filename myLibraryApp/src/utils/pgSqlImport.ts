@@ -120,7 +120,7 @@ export async function importPostgresSqlDump(
   if (fileUri.startsWith('http://') || fileUri.startsWith('https://')) {
     const driveMatch = fileUri.match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([a-zA-Z0-9_-]+)/i);
     const downloadUrl = driveMatch
-      ? `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`
+      ? `https://drive.usercontent.google.com/download?id=${driveMatch[1]}&export=download&confirm=t`
       : fileUri;
     tempCacheUri = `${FileSystem.cacheDirectory ?? ''}import_dump_${Date.now()}.sql`;
     await FileSystem.downloadAsync(downloadUrl, tempCacheUri);
@@ -135,6 +135,15 @@ export async function importPostgresSqlDump(
     const text = await FileSystem.readAsStringAsync(localUri, {
       encoding: FileSystem.EncodingType.UTF8,
     });
+    const head = text.slice(0, 600).toLowerCase();
+    if (head.includes('<!doctype html') || head.includes('<html')) {
+      if (head.includes('accounts.google.com')) {
+        throw new Error(
+          'This Google Drive file is private. Set sharing to "Anyone with the link" or use "Pick .sql from Google Drive / Phone".'
+        );
+      }
+      throw new Error('URL returned an HTML webpage instead of a .sql file.');
+    }
     return await parseAndImportSqlText(text, insertIgnoreOnly);
   } finally {
     if (tempCacheUri) {

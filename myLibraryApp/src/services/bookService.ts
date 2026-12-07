@@ -86,6 +86,9 @@ export async function searchBooks(
   if (filters.sortBy === 'name') orderBy = 'COALESCE(b.book_name_in_english, b.book_name) ASC';
   else if (filters.sortBy === 'author') orderBy = 'COALESCE(b.author, "") ASC, b.book_name ASC';
   else if (filters.sortBy === 'price_desc') orderBy = 'COALESCE(b.price, 0) DESC';
+  else if (filters.readingStatus && filters.readingStatus !== 'unread') {
+    orderBy = 'COALESCE(last_reading_date, b.updated_at) DESC, b.book_id DESC';
+  }
 
   const countRow = await db.getFirstAsync<{ cnt: number }>(
     `SELECT COUNT(*) as cnt
@@ -217,6 +220,14 @@ export async function moveWishlistToLibrary(bookId: number): Promise<void> {
   await db.runAsync(
     "UPDATE books SET is_wishlist = 0, purchase_date = COALESCE(purchase_date, datetime('now')), updated_at = datetime('now') WHERE book_id = ?",
     [bookId]
+  );
+}
+
+export async function updateBookCover(bookId: number, imageName: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    "UPDATE books SET image = ?, updated_at = datetime('now') WHERE book_id = ?",
+    [imageName, bookId]
   );
 }
 

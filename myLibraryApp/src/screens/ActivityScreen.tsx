@@ -13,7 +13,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FireworksOverlay } from '../components/FireworksOverlay';
+import { StarRatingDisplay, StarRatingInput } from '../components/StarRatingInput';
 import { useTheme } from '../context/ThemeContext';
 import { searchBooks } from '../services/bookService';
 import { addBorrow, deleteBorrow, getBorrows, markBorrowReturned, updateBorrow } from '../services/borrowService';
@@ -22,6 +24,7 @@ import {
   addReadingLog,
   deleteBookNote,
   deleteReadingLog,
+  getBookCompletedInfo,
   getBookNotes,
   getRandomBookNote,
   getReadingLogs,
@@ -40,6 +43,21 @@ type ActivityTab = 'calendar' | 'timer' | 'notes' | 'borrows';
 
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
+function formatOrdinalRead(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th Read`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st Read`;
+    case 2:
+      return `${n}nd Read`;
+    case 3:
+      return `${n}rd Read`;
+    default:
+      return `${n}th Read`;
+  }
+}
+
 function formatDuration(totalSec: number): string {
   const hrs = Math.floor(totalSec / 3600);
   const mins = Math.floor((totalSec % 3600) / 60);
@@ -49,6 +67,7 @@ function formatDuration(totalSec: number): string {
 
 export function ActivityScreen() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<ActivityTab>('calendar');
 
   // Calendar & Logs state
@@ -58,6 +77,7 @@ export function ActivityScreen() {
   });
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [logViewScope, setLogViewScope] = useState<'day' | 'month' | 'year'>('day');
+  const [logSearchQuery, setLogSearchQuery] = useState('');
   const [logs, setLogs] = useState<ReadingLogEntry[]>([]);
   const [yearLogs, setYearLogs] = useState<ReadingLogEntry[]>([]);
   const [stats, setStats] = useState<ReadingStats | null>(null);
@@ -92,10 +112,11 @@ export function ActivityScreen() {
   const [logBook, setLogBook] = useState<Book | null>(null);
   const [logBookName, setLogBookName] = useState('');
   const [logDate, setLogDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [logStatus, setLogStatus] = useState<'Reading' | 'Completed' | 'On Hold'>('Reading');
+  const [logStatus, setLogStatus] = useState<'Reading' | 'Completed' | 'On Hold' | 'Gave Up'>('Reading');
   const [pagesRead, setPagesRead] = useState('');
   const [logNotes, setLogNotes] = useState('');
   const [logRating, setLogRating] = useState(0);
+  const [prevReadInfo, setPrevReadInfo] = useState<{ count: number; lastDate: string | null } | null>(null);
 
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [noteBook, setNoteBook] = useState<Book | null>(null);
@@ -107,6 +128,7 @@ export function ActivityScreen() {
   const [goalInput, setGoalInput] = useState('24');
   const [dailyGoalInput, setDailyGoalInput] = useState('30');
   const [ocrLoading, setOcrLoading] = useState(false);
+  const [ocrLang, setOcrLang] = useState<'ben' | 'eng'>('ben');
   const [shareNoteItem, setShareNoteItem] = useState<BookNote | null>(null);
   const [showFireworks, setShowFireworks] = useState(false);
 
@@ -155,13 +177,15 @@ export function ActivityScreen() {
     setBookResults(res.items);
   };
 
-  const handleBookSelected = (book: Book) => {
+  const handleBookSelected = async (book: Book) => {
     const mode = bookPickerMode;
     setBookPickerMode(null);
     if (mode === 'timer') {
       setTimerBook(book);
       setStartPage(book.current_page ? String(book.current_page) : '0');
     } else if (mode === 'log') {
+      const info = await getBookCompletedInfo(book.book_id);
+      setPrevReadInfo(info.count > 0 ? info : null);
       setEditingLogId(null);
       setLogBook(book);
       setLogBookName(book.book_name);
@@ -227,12 +251,21 @@ export function ActivityScreen() {
   };
 
   const openEditLog = (entry: ReadingLogEntry) => {
+    setPrevReadInfo(null);
     setEditingLogId(entry.reading_id);
     setLogBook(null);
     setLogBookName(entry.book_name || `Book #${entry.book_id}`);
     setLogDate((entry.reading_date || new Date().toISOString()).slice(0, 10));
     const st = entry.status?.toLowerCase() ?? '';
-    setLogStatus(st.includes('complet') ? 'Completed' : st.includes('hold') ? 'On Hold' : 'Reading');
+    setLogStatus(
+      st.includes('complet')
+        ? 'Completed'
+        : st.includes('gave')
+          ? 'Gave Up'
+          : st.includes('hold') || st.includes('paus')
+            ? 'On Hold'
+            : 'Reading'
+    );
     setPagesRead(entry.pages_read ? String(entry.pages_read) : '');
     setLogNotes(entry.notes ?? '');
     setLogRating(entry.rating ?? 0);
@@ -337,8 +370,19 @@ export function ActivityScreen() {
     logsByDate[d].push(l);
   }
   const dayLogs = logsByDate[selectedDate] ?? [];
-  const displayedLogs =
+  const rawDisplayedLogs =
     logViewScope === 'year' ? yearLogs : logViewScope === 'month' ? logs : dayLogs;
+  const logSearchLower = logSearchQuery.trim().toLowerCase();
+  const displayedLogs = logSearchLower
+    ? rawDisplayedLogs.filter(
+        (l) =>
+          (l.book_name ?? '').toLowerCase().includes(logSearchLower) ||
+          (l.author ?? '').toLowerCase().includes(logSearchLower) ||
+          (l.status ?? '').toLowerCase().includes(logSearchLower) ||
+          (l.notes ?? '').toLowerCase().includes(logSearchLower) ||
+          (l.reading_date ?? '').includes(logSearchLower)
+      )
+    : rawDisplayedLogs;
 
   const handleExportLogsPdf = async (scope: 'month' | 'year') => {
     const label = scope === 'month' ? monthPrefix : String(year);
@@ -514,7 +558,8 @@ export function ActivityScreen() {
                       <View key={`${dateStr}-stack-${uniqueEntries.length}`} style={styles.calStackWrap}>
                         {stackItems.map((entry, sIdx) => {
                           const uri = entry.image ? getBookCoverUri(entry.image) : null;
-                          const offset = sIdx * 3;
+                          const offsetLeft = sIdx * 8;
+                          const offsetTop = sIdx * 4;
                           return uri ? (
                             <Image
                               key={entry.book_id}
@@ -522,8 +567,8 @@ export function ActivityScreen() {
                               style={[
                                 styles.calStackThumb,
                                 {
-                                  left: offset,
-                                  top: offset,
+                                  left: offsetLeft,
+                                  top: offsetTop,
                                   zIndex: sIdx + 1,
                                   borderColor: theme.card,
                                 },
@@ -535,8 +580,8 @@ export function ActivityScreen() {
                               style={[
                                 styles.calStackThumb,
                                 {
-                                  left: offset,
-                                  top: offset,
+                                  left: offsetLeft,
+                                  top: offsetTop,
                                   zIndex: sIdx + 1,
                                   borderColor: theme.card,
                                   backgroundColor: sIdx % 2 === 0 ? theme.primary : theme.warning,
@@ -545,7 +590,7 @@ export function ActivityScreen() {
                                 },
                               ]}
                             >
-                              <Ionicons name="book" size={10} color="#FFF" />
+                              <Ionicons name="book" size={11} color="#FFF" />
                             </View>
                           );
                         })}
@@ -656,6 +701,22 @@ export function ActivityScreen() {
             </TouchableOpacity>
           </View>
 
+          <View style={[styles.logSearchRow, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Ionicons name="search" size={16} color={theme.textMuted} />
+            <TextInput
+              value={logSearchQuery}
+              onChangeText={setLogSearchQuery}
+              placeholder="Search logs by book, author, status, notes..."
+              placeholderTextColor={theme.textMuted}
+              style={{ flex: 1, fontSize: 13, color: theme.text, paddingVertical: 6 }}
+            />
+            {logSearchQuery.length > 0 ? (
+              <TouchableOpacity onPress={() => setLogSearchQuery('')}>
+                <Ionicons name="close-circle" size={16} color={theme.textMuted} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
           {displayedLogs.map((item) => {
             const coverUri = item.image ? getBookCoverUri(item.image) : null;
             return (
@@ -671,7 +732,16 @@ export function ActivityScreen() {
                   </View>
                 )}
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.title, { color: theme.text }]}>{item.book_name || `Book #${item.book_id}`}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <Text style={[styles.title, { color: theme.text }]}>{item.book_name || `Book #${item.book_id}`}</Text>
+                    {item.read_number ? (
+                      <View style={[styles.pill, { backgroundColor: theme.primaryLight, paddingVertical: 2, paddingHorizontal: 6 }]}>
+                        <Text style={{ color: theme.primary, fontSize: 10, fontWeight: '700' }}>
+                          {formatOrdinalRead(item.read_number)}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
                   <Text style={[styles.meta, { color: theme.textMuted }]}>
                     {item.status} • {item.reading_date?.slice(0, 10)}
                     {item.pages_read > 0 ? ` • ${item.pages_read} pages` : ''}
@@ -679,15 +749,8 @@ export function ActivityScreen() {
                   </Text>
                   {item.notes ? <Text style={[styles.meta, { color: theme.text }]}>{item.notes}</Text> : null}
                   {item.status?.toLowerCase().includes('complet') || (item.rating ?? 0) > 0 ? (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 4 }}>
-                      {[1, 2, 3, 4, 5].map((star) => (
-                        <Ionicons
-                          key={star}
-                          name={(item.rating ?? 0) >= star ? 'star' : 'star-outline'}
-                          size={13}
-                          color={theme.warning}
-                        />
-                      ))}
+                    <View style={{ marginTop: 4 }}>
+                      <StarRatingDisplay value={item.rating ?? 0} size={13} />
                     </View>
                   ) : null}
                 </View>
@@ -888,7 +951,7 @@ export function ActivityScreen() {
 
       {/* Shared Book Picker Modal */}
       <Modal visible={bookPickerMode !== null} animationType="slide">
-        <View style={[styles.container, { backgroundColor: theme.bg, padding: 16 }]}>
+        <View style={[styles.container, { backgroundColor: theme.bg, padding: 16, paddingTop: 16 + insets.top, paddingBottom: insets.bottom }]}>
           <View style={styles.modalHeader}>
             <Text style={{ fontSize: 18, fontWeight: '700', color: theme.text }}>Select Book</Text>
             <TouchableOpacity onPress={() => setBookPickerMode(null)}>
@@ -925,17 +988,30 @@ export function ActivityScreen() {
             <Text style={[styles.title, { color: theme.text, marginBottom: 10 }]}>
               {editingLogId ? 'Edit Log: ' : 'Log: '}{logBookName}
             </Text>
-            <View style={styles.statusRow}>
-              {(['Reading', 'Completed', 'On Hold'] as const).map((st) => {
+            {prevReadInfo && prevReadInfo.count > 0 ? (
+              <View style={{ backgroundColor: theme.warningLight, borderRadius: 8, padding: 8, marginBottom: 10 }}>
+                <Text style={{ color: theme.warning, fontSize: 12, fontWeight: '600' }}>
+                  Already read {prevReadInfo.count} time{prevReadInfo.count > 1 ? 's' : ''}
+                  {prevReadInfo.lastDate ? ` (last: ${prevReadInfo.lastDate.slice(0, 10)})` : ''}.
+                  {' '}Completing again will log as {formatOrdinalRead(prevReadInfo.count + 1)}.
+                </Text>
+              </View>
+            ) : null}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+              {(['Reading', 'Completed', 'On Hold', 'Gave Up'] as const).map((st) => {
                 const active = logStatus === st;
                 return (
                   <TouchableOpacity
                     key={st}
                     onPress={() => setLogStatus(st)}
-                    style={[
-                      styles.statusChip,
-                      { backgroundColor: active ? theme.primary : theme.cardAlt, borderColor: active ? theme.primary : theme.border },
-                    ]}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      backgroundColor: active ? theme.primary : theme.cardAlt,
+                      borderColor: active ? theme.primary : theme.border,
+                    }}
                   >
                     <Text style={{ color: active ? '#FFF' : theme.text, fontWeight: '600', fontSize: 12 }}>{st}</Text>
                   </TouchableOpacity>
@@ -953,15 +1029,7 @@ export function ActivityScreen() {
             {logStatus === 'Completed' ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 }}>
                 <Text style={{ color: theme.textMuted, fontSize: 12, marginRight: 4 }}>Rating:</Text>
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <TouchableOpacity key={star} onPress={() => setLogRating(star)}>
-                    <Ionicons
-                      name={logRating >= star ? 'star' : 'star-outline'}
-                      size={22}
-                      color={theme.warning}
-                    />
-                  </TouchableOpacity>
-                ))}
+                <StarRatingInput value={logRating} onChange={setLogRating} size={34} />
               </View>
             ) : null}
             <TextInput
@@ -1026,12 +1094,36 @@ export function ActivityScreen() {
               placeholderTextColor={theme.textMuted}
               style={[styles.input, { color: theme.text, borderColor: theme.border, marginBottom: 10 }]}
             />
+            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10, alignItems: 'center' }}>
+              <TouchableOpacity
+                onPress={() => setOcrLang('ben')}
+                style={[
+                  styles.statusChip,
+                  { backgroundColor: ocrLang === 'ben' ? theme.primary : theme.cardAlt, borderColor: ocrLang === 'ben' ? theme.primary : theme.border },
+                ]}
+              >
+                <Text style={{ color: ocrLang === 'ben' ? '#FFF' : theme.text, fontSize: 12, fontWeight: '600' }}>
+                  Bengali OCR
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setOcrLang('eng')}
+                style={[
+                  styles.statusChip,
+                  { backgroundColor: ocrLang === 'eng' ? theme.primary : theme.cardAlt, borderColor: ocrLang === 'eng' ? theme.primary : theme.border },
+                ]}
+              >
+                <Text style={{ color: ocrLang === 'eng' ? '#FFF' : theme.text, fontSize: 12, fontWeight: '600' }}>
+                  English OCR
+                </Text>
+              </TouchableOpacity>
+            </View>
             <TouchableOpacity
               disabled={ocrLoading}
               onPress={async () => {
                 try {
                   setOcrLoading(true);
-                  const scanned = await scanTextFromBookPage();
+                  const scanned = await scanTextFromBookPage(ocrLang);
                   if (scanned) setNoteContent((prev) => (prev ? `${prev}\n${scanned}` : scanned));
                 } catch (e: any) {
                   Alert.alert('OCR Scan', e?.message ?? 'Failed to scan text.');
@@ -1043,7 +1135,7 @@ export function ActivityScreen() {
             >
               <Ionicons name="camera-outline" size={18} color={theme.primary} />
               <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 12 }}>
-                {ocrLoading ? 'Scanning page text...' : 'Scan Physical Book Page (OCR)'}
+                {ocrLoading ? 'Scanning page text...' : `Scan Page (${ocrLang === 'ben' ? 'Bengali' : 'English'} OCR)`}
               </Text>
             </TouchableOpacity>
             <TextInput
@@ -1261,16 +1353,25 @@ const styles = StyleSheet.create({
   weekRow: { flexDirection: 'row', marginBottom: 4 },
   weekCell: { flex: 1, textAlign: 'center', fontSize: 11, fontWeight: '700' },
   calGrid: { flexDirection: 'row', flexWrap: 'wrap' },
-  dayCell: { width: '14.28%', height: 56, alignItems: 'center', justifyContent: 'flex-start', paddingTop: 3 },
-  calSingleThumb: { width: 20, height: 26, borderRadius: 3, marginTop: 2 },
-  calDot: { width: 7, height: 7, borderRadius: 4, marginTop: 6 },
-  calStackWrap: { width: 28, height: 34, marginTop: 2, position: 'relative' },
+  dayCell: { width: '14.28%', height: 76, alignItems: 'center', justifyContent: 'flex-start', paddingTop: 4 },
+  calSingleThumb: { width: 32, height: 44, borderRadius: 4, marginTop: 3 },
+  calDot: { width: 8, height: 8, borderRadius: 4, marginTop: 10 },
+  calStackWrap: { width: 46, height: 50, marginTop: 3, position: 'relative' },
   calStackThumb: {
     position: 'absolute',
-    width: 20,
-    height: 26,
-    borderRadius: 3,
+    width: 28,
+    height: 38,
+    borderRadius: 4,
+    borderWidth: 1.5,
+  },
+  logSearchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    marginBottom: 10,
   },
   calCountBadge: {
     position: 'absolute',

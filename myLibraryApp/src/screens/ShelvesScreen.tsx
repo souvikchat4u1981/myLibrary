@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
+  BackHandler,
   FlatList,
   Image,
   Modal,
@@ -45,42 +46,99 @@ export function ShelvesScreen() {
   const [modalOpen, setModalOpen] = useState(false);
   const [shelfName, setShelfName] = useState('');
   const [failedImages, setFailedImages] = useState<Record<number, boolean>>({});
-  const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
+  const [viewMode, setViewMode] = useState<'list' | 'grid'>('grid');
 
   const currentParentId = breadcrumbs[breadcrumbs.length - 1].id;
+  const flatListRef = useRef<FlatList<BookShelf>>(null);
+  const scrollOffsetsRef = useRef<Record<number, number>>({});
+  const shelfLimitsByParentRef = useRef<Record<number, number>>({});
+  const pendingScrollRestoreRef = useRef<number | null>(null);
+  const booksCountRef = useRef(SHELF_PAGE_SIZE);
+  const lastContextKeyRef = useRef('');
 
-  const loadData = useCallback(async () => {
-    const childShelves = await getShelves(currentParentId, searchQuery, sortBy);
-    setAllShelves(childShelves);
-    setShelfLimit(SHELF_PAGE_SIZE);
+  const loadData = useCallback(
+    async (preservePagination = false, restoreScroll = false) => {
+      const childShelves = await getShelves(currentParentId, searchQuery, sortBy);
+      setAllShelves(childShelves);
+      const savedLimit = shelfLimitsByParentRef.current[currentParentId] ?? SHELF_PAGE_SIZE;
+      const targetLimit = preservePagination || restoreScroll ? savedLimit : SHELF_PAGE_SIZE;
+      shelfLimitsByParentRef.current[currentParentId] = targetLimit;
+      setShelfLimit(targetLimit);
 
-    if (currentParentId > 0 && searchQuery.trim().length === 0) {
-      const res = await searchBooks({ shelfId: currentParentId }, SHELF_PAGE_SIZE, 0);
-      setBooks(res.items);
-      setBooksTotal(res.total);
-    } else {
-      setBooks([]);
-      setBooksTotal(0);
-    }
-  }, [currentParentId, searchQuery, sortBy]);
+      if (currentParentId > 0 && searchQuery.trim().length === 0) {
+        const limit = preservePagination ? Math.max(SHELF_PAGE_SIZE, booksCountRef.current) : SHELF_PAGE_SIZE;
+        const res = await searchBooks({ shelfId: currentParentId }, limit, 0);
+        booksCountRef.current = res.items.length;
+        setBooks(res.items);
+        setBooksTotal(res.total);
+      } else {
+        booksCountRef.current = SHELF_PAGE_SIZE;
+        setBooks([]);
+        setBooksTotal(0);
+      }
+
+      if (restoreScroll) {
+        const savedOffset = scrollOffsetsRef.current[currentParentId] ?? 0;
+        pendingScrollRestoreRef.current = savedOffset > 0 ? savedOffset : null;
+        if (savedOffset > 0) {
+          setTimeout(() => {
+            if (pendingScrollRestoreRef.current !== null) {
+              flatListRef.current?.scrollToOffset({
+                offset: pendingScrollRestoreRef.current,
+                animated: false,
+              });
+              pendingScrollRestoreRef.current = null;
+            }
+          }, 120);
+        }
+      }
+    },
+    [currentParentId, searchQuery, sortBy]
+  );
 
   const loadMoreShelvesOrBooks = useCallback(async () => {
     if (shelfLimit < allShelves.length) {
-      setShelfLimit((prev) => prev + SHELF_PAGE_SIZE);
+      setShelfLimit((prev) => {
+        const next = prev + SHELF_PAGE_SIZE;
+        shelfLimitsByParentRef.current[currentParentId] = next;
+        return next;
+      });
       return;
     }
     if (currentParentId > 0 && books.length < booksTotal) {
       const res = await searchBooks({ shelfId: currentParentId }, SHELF_PAGE_SIZE, books.length);
-      setBooks((prev) => [...prev, ...res.items]);
+      setBooks((prev) => {
+        const next = [...prev, ...res.items];
+        booksCountRef.current = next.length;
+        return next;
+      });
     }
   }, [shelfLimit, allShelves.length, currentParentId, books.length, booksTotal]);
 
   const shelves = allShelves.slice(0, shelfLimit);
 
+  useEffect(() => {
+    const key = `${currentParentId}|${searchQuery}|${sortBy}`;
+    lastContextKeyRef.current = key;
+    loadData(false, true);
+  }, [currentParentId, searchQuery, sortBy, loadData]);
+
   useFocusEffect(
     useCallback(() => {
-      loadData();
-    }, [loadData])
+      const key = `${currentParentId}|${searchQuery}|${sortBy}`;
+      if (lastContextKeyRef.current === key) {
+        loadData(true, false);
+      }
+
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (breadcrumbs.length > 1) {
+          setBreadcrumbs((prev) => prev.slice(0, prev.length - 1));
+          return true;
+        }
+        return false;
+      });
+      return () => sub.remove();
+    }, [currentParentId, searchQuery, sortBy, loadData, breadcrumbs.length])
   );
 
   const openShelf = (shelf: BookShelf) => {
@@ -189,6 +247,7 @@ export function ShelvesScreen() {
       ) : null}
 
       <FlatList
+        ref={flatListRef}
         key={viewMode}
         data={shelves}
         numColumns={viewMode === 'grid' ? 2 : 1}
@@ -198,6 +257,17 @@ export function ShelvesScreen() {
         maxToRenderPerBatch={12}
         windowSize={7}
         removeClippedSubviews
+        scrollEventThrottle={100}
+        onContentSizeChange={(_, contentHeight) => {
+          if (pendingScrollRestoreRef.current !== null && contentHeight >= pendingScrollRestoreRef.current) {
+            const target = pendingScrollRestoreRef.current;
+            pendingScrollRestoreRef.current = null;
+            flatListRef.current?.scrollToOffset({ offset: target, animated: false });
+          }
+        }}
+        onScroll={(e) => {
+          scrollOffsetsRef.current[currentParentId] = e.nativeEvent.contentOffset.y;
+        }}
         onEndReached={loadMoreShelvesOrBooks}
         onEndReachedThreshold={0.4}
         renderItem={({ item }) => {
@@ -331,6 +401,15 @@ export function ShelvesScreen() {
         }
         contentContainerStyle={{ paddingVertical: 10, paddingBottom: 90 }}
       />
+
+      {currentParentId > 0 ? (
+        <TouchableOpacity
+          onPress={() => navigation.navigate('BookForm', { shelfId: currentParentId })}
+          style={[styles.fab, { bottom: 84, backgroundColor: theme.success }]}
+        >
+          <Ionicons name="add" size={26} color="#FFFFFF" />
+        </TouchableOpacity>
+      ) : null}
 
       <TouchableOpacity
         onPress={() => setModalOpen(true)}

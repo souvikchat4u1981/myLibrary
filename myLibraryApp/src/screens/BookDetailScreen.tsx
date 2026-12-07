@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -13,7 +13,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FireworksOverlay } from '../components/FireworksOverlay';
+import { StarRatingInput } from '../components/StarRatingInput';
 import { useTheme } from '../context/ThemeContext';
 import { getBookCoverUri } from '../utils/mediaPaths';
 import {
@@ -42,6 +44,7 @@ function formatBytes(bytes: number): string {
 
 export function BookDetailScreen() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const bookId: number = route.params.bookId;
@@ -49,6 +52,10 @@ export function BookDetailScreen() {
   const [book, setBook] = useState<Book | null>(null);
   const [busy, setBusy] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [book?.image]);
 
   const [borrowModal, setBorrowModal] = useState(false);
   const [borrower, setBorrower] = useState('');
@@ -169,7 +176,10 @@ export function BookDetailScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-    <ScrollView style={[styles.container, { backgroundColor: theme.bg }]} contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+    <ScrollView
+      style={[styles.container, { backgroundColor: theme.bg }]}
+      contentContainerStyle={{ padding: 16, paddingBottom: 28 + insets.bottom }}
+    >
       {/* Header Card */}
       <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
         {coverUri && !imgFailed ? (
@@ -344,27 +354,20 @@ export function BookDetailScreen() {
 
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12 }}>
             <Text style={{ color: theme.textMuted, fontSize: 12, marginRight: 4 }}>Rating:</Text>
-            {[1, 2, 3, 4, 5].map((star) => (
-              <TouchableOpacity
-                key={star}
-                onPress={async () => {
-                  await updateBookProgressAndRating(
-                    book.book_id,
-                    book.current_page ?? 0,
-                    book.total_pages ?? 0,
-                    star,
-                    book.review ?? null
-                  );
-                  loadBook();
-                }}
-              >
-                <Ionicons
-                  name={(book.rating ?? 0) >= star ? 'star' : 'star-outline'}
-                  size={20}
-                  color={theme.warning}
-                />
-              </TouchableOpacity>
-            ))}
+            <StarRatingInput
+              value={book.rating ?? 0}
+              size={34}
+              onChange={async (val) => {
+                setBook((prev) => (prev ? { ...prev, rating: val } : prev));
+                await updateBookProgressAndRating(
+                  book.book_id,
+                  book.current_page ?? 0,
+                  book.total_pages ?? 0,
+                  val,
+                  book.review ?? null
+                );
+              }}
+            />
           </View>
         </View>
       </View>
@@ -424,9 +427,7 @@ export function BookDetailScreen() {
         <InfoRow label="Store" value={book.store_location} theme={theme} />
         <InfoRow label="Price" value={book.price ? `₹${book.price}` : null} theme={theme} />
         <InfoRow label="Copies" value={String(book.copy ?? 1)} theme={theme} />
-        {book.description ? (
-          <Text style={[styles.desc, { color: theme.textMuted }]}>{book.description}</Text>
-        ) : null}
+        {book.description ? <HtmlDescription html={book.description} theme={theme} /> : null}
       </View>
 
       {/* Actions */}
@@ -609,6 +610,67 @@ export function BookDetailScreen() {
     </ScrollView>
     <FireworksOverlay visible={showFireworks} onFinish={() => setShowFireworks(false)} />
     </View>
+  );
+}
+
+function decodeEntities(str: string): string {
+  return str
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+}
+
+function HtmlDescription({ html, theme }: { html: string; theme: any }) {
+  const normalized = html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ')
+    .replace(/<(p|div|h[1-6]|ul|ol|table|tbody|thead)[^>]*>/gi, '');
+
+  const tokens = normalized.split(/(<\/?(?:b|strong|i|em)>)/gi);
+  let bold = false;
+  let italic = false;
+
+  return (
+    <Text style={[styles.desc, { color: theme.textMuted }]}>
+      {tokens.map((tok, idx) => {
+        const lower = tok.toLowerCase();
+        if (lower === '<b>' || lower === '<strong>') {
+          bold = true;
+          return null;
+        }
+        if (lower === '</b>' || lower === '</strong>') {
+          bold = false;
+          return null;
+        }
+        if (lower === '<i>' || lower === '<em>') {
+          italic = true;
+          return null;
+        }
+        if (lower === '</i>' || lower === '</em>') {
+          italic = false;
+          return null;
+        }
+        const clean = decodeEntities(tok.replace(/<[^>]+>/g, ''));
+        if (!clean) return null;
+        return (
+          <Text
+            key={idx}
+            style={{
+              fontWeight: bold ? '700' : '400',
+              fontStyle: italic ? 'italic' : 'normal',
+              color: bold ? theme.text : theme.textMuted,
+            }}
+          >
+            {clean}
+          </Text>
+        );
+      })}
+    </Text>
   );
 }
 

@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -13,6 +13,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookCard } from '../components/BookCard';
 import { useTheme } from '../context/ThemeContext';
 import {
@@ -28,6 +29,7 @@ const PAGE_SIZE = 40;
 
 export function LibraryScreen() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const [permission, requestPermission] = useCameraPermissions();
 
@@ -43,19 +45,26 @@ export function LibraryScreen() {
   const [languages, setLanguages] = useState<string[]>([]);
   const [filterModalVisible, setFilterModalVisible] = useState(false);
   const [scannerVisible, setScannerVisible] = useState(false);
-  const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
+  const [viewMode, setViewMode] = useState<'list' | 'grid'>('grid');
+  const loadedCountRef = useRef(PAGE_SIZE);
+  const isFirstFocusRef = useRef(true);
 
   const loadBooks = useCallback(
-    async (reset = true, customFilters?: BookFilters, customQuery?: string) => {
+    async (reset = true, customFilters?: BookFilters, customQuery?: string, silentRefresh = false) => {
       const activeFilters = { ...(customFilters ?? filters), query: customQuery ?? query };
-      if (reset) setLoading(true);
-      else setLoadingMore(true);
+      if (reset && !silentRefresh) setLoading(true);
+      else if (!reset) setLoadingMore(true);
 
       try {
+        const fetchLimit = silentRefresh ? Math.max(PAGE_SIZE, loadedCountRef.current) : PAGE_SIZE;
         const offset = reset ? 0 : books.length;
-        const res = await searchBooks(activeFilters, PAGE_SIZE, offset);
+        const res = await searchBooks(activeFilters, fetchLimit, offset);
         setTotal(res.total);
-        setBooks((prev) => (reset ? res.items : [...prev, ...res.items]));
+        setBooks((prev) => {
+          const next = reset ? res.items : [...prev, ...res.items];
+          loadedCountRef.current = next.length;
+          return next;
+        });
       } finally {
         setLoading(false);
         setLoadingMore(false);
@@ -66,7 +75,12 @@ export function LibraryScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      loadBooks(true);
+      if (isFirstFocusRef.current) {
+        isFirstFocusRef.current = false;
+        loadBooks(true);
+      } else {
+        loadBooks(true, undefined, undefined, true);
+      }
       getSearchHistory().then(setHistory);
       getDistinctFilterOptions().then((opts) => {
         setGenres(opts.genres);
@@ -337,7 +351,7 @@ export function LibraryScreen() {
       {/* Advanced Filter & Sort Modal */}
       <Modal visible={filterModalVisible} animationType="slide" transparent>
         <View style={styles.modalBackdrop}>
-          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card, paddingBottom: 18 + insets.bottom }]}>
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: theme.text }]}>Sort & Filter</Text>
               <TouchableOpacity onPress={() => setFilterModalVisible(false)}>
@@ -427,9 +441,13 @@ export function LibraryScreen() {
               setQuery(data);
             }}
           />
+          <View style={styles.scanOverlay} pointerEvents="none">
+            <View style={styles.scanBox} />
+            <Text style={styles.scanHint}>Align ISBN barcode inside the box</Text>
+          </View>
           <TouchableOpacity
             onPress={() => setScannerVisible(false)}
-            style={styles.closeScannerBtn}
+            style={[styles.closeScannerBtn, { bottom: 30 + insets.bottom }]}
           >
             <Text style={{ color: '#FFF', fontWeight: '700' }}>Close Scanner</Text>
           </TouchableOpacity>
@@ -525,5 +543,33 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingVertical: 12,
     borderRadius: 24,
+  },
+  scanOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  scanBox: {
+    width: 260,
+    height: 150,
+    borderWidth: 2.5,
+    borderColor: '#4ADE80',
+    borderRadius: 14,
+    backgroundColor: 'transparent',
+  },
+  scanHint: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 14,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
   },
 });

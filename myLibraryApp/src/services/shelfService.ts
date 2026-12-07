@@ -66,12 +66,16 @@ export async function getAllShelvesFlat(): Promise<BookShelf[]> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<BookShelf>(
     `SELECT s.*,
+            ps.shelf_name as parent_shelf_name,
             (SELECT COUNT(*) FROM books b WHERE b.shelf_id = s.shelf_id AND b.is_wishlist = 0) as book_count
-     FROM book_shelfs s`
+     FROM book_shelfs s
+     LEFT JOIN book_shelfs ps ON ps.shelf_id = s.parent_shelf_id`
   );
-  return rows.sort((a, b) =>
-    a.shelf_name.localeCompare(b.shelf_name, undefined, { numeric: true, sensitivity: 'base' })
-  );
+  return rows.sort((a, b) => {
+    const aLabel = a.parent_shelf_name ? `${a.parent_shelf_name} ${a.shelf_name}` : a.shelf_name;
+    const bLabel = b.parent_shelf_name ? `${b.parent_shelf_name} ${b.shelf_name}` : b.shelf_name;
+    return aLabel.localeCompare(bLabel, undefined, { numeric: true, sensitivity: 'base' });
+  });
 }
 
 export async function saveShelf(shelf: Partial<BookShelf>): Promise<number> {

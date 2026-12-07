@@ -17,9 +17,10 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import { useTheme } from '../context/ThemeContext';
-import { getBookById, saveBook } from '../services/bookService';
+import { getBookById, saveBook, updateBookCover } from '../services/bookService';
 import {
   fetchOnlineBookDetails,
   OnlineBookResult,
@@ -33,15 +34,17 @@ const GoogleWebView = WebView as unknown as React.ComponentType<any>;
 
 export function BookFormScreen() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const bookId: number | undefined = route.params?.bookId;
+  const initialShelfId: number | undefined = route.params?.shelfId;
   const [permission, requestPermission] = useCameraPermissions();
 
   const [bookName, setBookName] = useState('');
   const [bookNameEng, setBookNameEng] = useState('');
   const [author, setAuthor] = useState('');
-  const [shelfId, setShelfId] = useState(0);
+  const [shelfId, setShelfId] = useState(initialShelfId ?? 0);
   const [shelves, setShelves] = useState<BookShelf[]>([]);
   const [shelfModal, setShelfModal] = useState(false);
   const [shelfSearch, setShelfSearch] = useState('');
@@ -76,9 +79,12 @@ export function BookFormScreen() {
   const [coverLoading, setCoverLoading] = useState(false);
   const [googleImgModal, setGoogleImgModal] = useState(false);
   const [pickedGoogleImg, setPickedGoogleImg] = useState<string | null>(null);
+  const [googleImgCanGoBack, setGoogleImgCanGoBack] = useState(false);
+  const googleImgWebRef = useRef<any>(null);
   const [googleBookModal, setGoogleBookModal] = useState(false);
   const [googleBookCanGoBack, setGoogleBookCanGoBack] = useState(false);
   const googleBookWebRef = useRef<any>(null);
+  const scanLockRef = useRef(false);
 
   useEffect(() => {
     getAllShelvesFlat().then(setShelves);
@@ -215,8 +221,10 @@ export function BookFormScreen() {
     }
   };
 
-  const selectedShelfName =
-    shelves.find((s) => s.shelf_id === shelfId)?.shelf_name ?? 'Select Shelf';
+  const formatShelfLabel = (s?: BookShelf) =>
+    !s ? 'Select Shelf' : s.parent_shelf_name ? `${s.parent_shelf_name} › ${s.shelf_name}` : s.shelf_name;
+
+  const selectedShelfName = formatShelfLabel(shelves.find((s) => s.shelf_id === shelfId));
 
   const handleSave = async () => {
     if (!bookName.trim()) {
@@ -307,15 +315,20 @@ export function BookFormScreen() {
       const res = await requestPermission();
       if (!res.granted) return;
     }
+    scanLockRef.current = false;
     setScannerOpen(true);
   };
 
-  const filteredShelves = shelves.filter((s) =>
-    s.shelf_name.toLowerCase().includes(shelfSearch.toLowerCase())
-  );
+  const filteredShelves = shelves.filter((s) => {
+    const label = formatShelfLabel(s).toLowerCase();
+    return label.includes(shelfSearch.toLowerCase());
+  });
 
   return (
-    <ScrollView style={[styles.container, { backgroundColor: theme.bg }]} contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+    <ScrollView
+      style={[styles.container, { backgroundColor: theme.bg }]}
+      contentContainerStyle={{ padding: 16, paddingBottom: 28 + insets.bottom }}
+    >
       <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
         <TouchableOpacity
           onPress={() => {
@@ -500,7 +513,7 @@ export function BookFormScreen() {
 
       {/* Shelf Picker Modal */}
       <Modal visible={shelfModal} animationType="slide">
-        <View style={[styles.container, { backgroundColor: theme.bg, padding: 16 }]}>
+        <View style={[styles.container, { backgroundColor: theme.bg, padding: 16, paddingTop: 16 + insets.top, paddingBottom: insets.bottom }]}>
           <View style={styles.modalHeader}>
             <Text style={{ fontSize: 18, fontWeight: '700', color: theme.text }}>Select Shelf</Text>
             <TouchableOpacity onPress={() => setShelfModal(false)}>
@@ -535,7 +548,9 @@ export function BookFormScreen() {
                 }}
                 style={[styles.shelfOption, { borderColor: theme.border }]}
               >
-                <Text style={{ color: theme.text, fontWeight: '600' }}>{item.shelf_name}</Text>
+                <Text style={{ color: theme.text, fontWeight: '600', flex: 1, marginRight: 8 }}>
+                  {formatShelfLabel(item)}
+                </Text>
                 <Text style={{ color: theme.textMuted, fontSize: 12 }}>{item.book_count ?? 0} books</Text>
               </TouchableOpacity>
             )}
@@ -545,7 +560,7 @@ export function BookFormScreen() {
 
       {/* Web Cover Search Modal */}
       <Modal visible={coverSearchModal} animationType="slide">
-        <View style={[styles.container, { backgroundColor: theme.bg, padding: 16 }]}>
+        <View style={[styles.container, { backgroundColor: theme.bg, padding: 16, paddingTop: 16 + insets.top, paddingBottom: insets.bottom }]}>
           <View style={styles.modalHeader}>
             <Text style={{ fontSize: 18, fontWeight: '700', color: theme.text }}>
               Search Cover Image
@@ -624,9 +639,16 @@ export function BookFormScreen() {
       </Modal>
 
       {/* Google Search & Auto-Fill Book Modal */}
-      <Modal visible={googleBookModal} animationType="slide">
+      <Modal
+        visible={googleBookModal}
+        animationType="slide"
+        onRequestClose={() => {
+          if (googleBookCanGoBack) googleBookWebRef.current?.goBack();
+          else setGoogleBookModal(false);
+        }}
+      >
         <View style={[styles.container, { backgroundColor: theme.bg }]}>
-          <View style={[styles.modalHeader, { padding: 14, marginBottom: 0, backgroundColor: theme.card, borderBottomWidth: 1, borderColor: theme.border }]}>
+          <View style={[styles.modalHeader, { padding: 14, paddingTop: 14 + insets.top, marginBottom: 0, backgroundColor: theme.card, borderBottomWidth: 1, borderColor: theme.border }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               {googleBookCanGoBack ? (
                 <TouchableOpacity onPress={() => googleBookWebRef.current?.goBack()}>
@@ -675,7 +697,7 @@ export function BookFormScreen() {
             style={{ flex: 1 }}
           />
 
-          <View style={[styles.googlePickBar, { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <View style={[styles.googlePickBar, { backgroundColor: theme.card, borderColor: theme.border, paddingBottom: 12 + insets.bottom }]}>
             <TouchableOpacity
               onPress={extractBookFromWebView}
               style={[styles.saveBtn, { flex: 1, backgroundColor: theme.primary, paddingVertical: 12 }]}
@@ -687,24 +709,40 @@ export function BookFormScreen() {
       </Modal>
 
       {/* Google Images In-App Picker Modal */}
-      <Modal visible={googleImgModal} animationType="slide">
+      <Modal
+        visible={googleImgModal}
+        animationType="slide"
+        onRequestClose={() => {
+          if (googleImgCanGoBack) googleImgWebRef.current?.goBack();
+          else setGoogleImgModal(false);
+        }}
+      >
         <View style={[styles.container, { backgroundColor: theme.bg }]}>
-          <View style={[styles.modalHeader, { padding: 14, marginBottom: 0, backgroundColor: theme.card, borderBottomWidth: 1, borderColor: theme.border }]}>
-            <Text style={{ fontSize: 16, fontWeight: '700', color: theme.text }}>
-              Tap any image in Google
-            </Text>
+          <View style={[styles.modalHeader, { padding: 14, paddingTop: 14 + insets.top, marginBottom: 0, backgroundColor: theme.card, borderBottomWidth: 1, borderColor: theme.border }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              {googleImgCanGoBack ? (
+                <TouchableOpacity onPress={() => googleImgWebRef.current?.goBack()}>
+                  <Ionicons name="arrow-back" size={22} color={theme.text} />
+                </TouchableOpacity>
+              ) : null}
+              <Text style={{ fontSize: 16, fontWeight: '700', color: theme.text }}>
+                Tap any image in Google
+              </Text>
+            </View>
             <TouchableOpacity onPress={() => setGoogleImgModal(false)}>
               <Ionicons name="close" size={24} color={theme.text} />
             </TouchableOpacity>
           </View>
 
           <GoogleWebView
+            ref={googleImgWebRef}
             source={{
               uri: `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
                 `${coverQuery || bookName || 'book'} book cover`
               )}`,
             }}
             javaScriptEnabled
+            onNavigationStateChange={(nav: any) => setGoogleImgCanGoBack(Boolean(nav.canGoBack))}
             injectedJavaScript={`
               document.addEventListener('click', function(e) {
                 const img = e.target.closest ? e.target.closest('img') : null;
@@ -726,12 +764,23 @@ export function BookFormScreen() {
           />
 
           {pickedGoogleImg ? (
-            <View style={[styles.googlePickBar, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <View style={[styles.googlePickBar, { backgroundColor: theme.card, borderColor: theme.border, paddingBottom: 12 + insets.bottom }]}>
               <Image source={{ uri: pickedGoogleImg }} style={{ width: 44, height: 60, borderRadius: 6 }} />
               <TouchableOpacity
-                onPress={() => {
-                  setCoverImage(pickedGoogleImg);
+                onPress={async () => {
+                  const rawUrl = pickedGoogleImg;
                   setGoogleImgModal(false);
+                  if (bookId) {
+                    try {
+                      const savedWebp = await compressAndSaveImage(rawUrl, 'bookImages');
+                      await updateBookCover(bookId, savedWebp);
+                      setCoverImage(savedWebp);
+                    } catch {
+                      setCoverImage(rawUrl);
+                    }
+                  } else {
+                    setCoverImage(rawUrl);
+                  }
                 }}
                 style={[styles.saveBtn, { flex: 1, backgroundColor: theme.primary, paddingVertical: 12 }]}
               >
@@ -744,7 +793,7 @@ export function BookFormScreen() {
 
       {/* Online Book Search Modal */}
       <Modal visible={onlineModal} animationType="slide">
-        <View style={[styles.container, { backgroundColor: theme.bg, padding: 16 }]}>
+        <View style={[styles.container, { backgroundColor: theme.bg, padding: 16, paddingTop: 16 + insets.top, paddingBottom: insets.bottom }]}>
           <View style={styles.modalHeader}>
             <Text style={{ fontSize: 18, fontWeight: '700', color: theme.text }}>
               Search Online Books
@@ -804,9 +853,28 @@ export function BookFormScreen() {
                 </TouchableOpacity>
               )}
               ListEmptyComponent={
-                <Text style={{ color: theme.textMuted, textAlign: 'center', marginTop: 40 }}>
-                  Search by book title, author, or ISBN to auto-fill details.
-                </Text>
+                <View style={{ alignItems: 'center', marginTop: 40, gap: 12 }}>
+                  <Text style={{ color: theme.textMuted, textAlign: 'center' }}>
+                    {onlineQuery.trim()
+                      ? `No results found on Book Sites for "${onlineQuery.trim()}".`
+                      : 'Search by book title, author, or ISBN to auto-fill details.'}
+                  </Text>
+                  {onlineQuery.trim() ? (
+                    <TouchableOpacity
+                      onPress={() => {
+                        setBookName((prev) => prev || onlineQuery.trim());
+                        setOnlineModal(false);
+                        setGoogleBookModal(true);
+                      }}
+                      style={[styles.smallGoogleBtn, { backgroundColor: theme.primary }]}
+                    >
+                      <Ionicons name="logo-google" size={16} color="#FFF" />
+                      <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 13 }}>
+                        Search "{onlineQuery.trim()}" in Google
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
               }
             />
           )}
@@ -820,11 +888,20 @@ export function BookFormScreen() {
             style={{ flex: 1 }}
             barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a'] }}
             onBarcodeScanned={({ data }) => {
+              if (scanLockRef.current) return;
+              scanLockRef.current = true;
               setScannerOpen(false);
               setIsbn(data);
+              setOnlineQuery(data);
+              setOnlineModal(true);
+              runOnlineSearch(data);
             }}
           />
-          <TouchableOpacity onPress={() => setScannerOpen(false)} style={styles.closeScan}>
+          <View style={styles.scanOverlay} pointerEvents="none">
+            <View style={styles.scanBox} />
+            <Text style={styles.scanHint}>Align ISBN barcode inside the box</Text>
+          </View>
+          <TouchableOpacity onPress={() => setScannerOpen(false)} style={[styles.closeScan, { bottom: 30 + insets.bottom }]}>
             <Text style={{ color: '#FFF', fontWeight: '700' }}>Close</Text>
           </TouchableOpacity>
         </View>
@@ -899,6 +976,14 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   saveBtn: { paddingVertical: 14, borderRadius: 12, alignItems: 'center' },
+  smallGoogleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
   onlineSearchBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -959,5 +1044,33 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingVertical: 12,
     borderRadius: 24,
+  },
+  scanOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  scanBox: {
+    width: 260,
+    height: 150,
+    borderWidth: 2.5,
+    borderColor: '#4ADE80',
+    borderRadius: 14,
+    backgroundColor: 'transparent',
+  },
+  scanHint: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 14,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
   },
 });

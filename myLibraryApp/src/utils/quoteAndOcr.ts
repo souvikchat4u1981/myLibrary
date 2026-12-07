@@ -6,7 +6,7 @@ import * as Sharing from 'expo-sharing';
 
 export type QuoteCardTheme = 'indigo' | 'paper' | 'slate' | 'emerald';
 
-export async function scanTextFromBookPage(): Promise<string> {
+export async function scanTextFromBookPage(lang: 'ben' | 'eng' = 'ben'): Promise<string> {
   const perm = await ImagePicker.requestCameraPermissionsAsync();
   if (!perm.granted) {
     throw new Error('Camera permission is required to scan a book page.');
@@ -27,7 +27,8 @@ export async function scanTextFromBookPage(): Promise<string> {
   const form = new FormData();
   form.append('base64Image', `data:image/jpeg;base64,${resized.base64}`);
   form.append('apikey', 'helloworld');
-  form.append('OCREngine', '2');
+  form.append('language', lang);
+  form.append('OCREngine', lang === 'ben' ? '3' : '2');
 
   const res = await fetch('https://api.ocr.space/parse/image', {
     method: 'POST',

@@ -224,8 +224,10 @@ export async function searchOnlineBooks(query: string): Promise<OnlineBookResult
 
 async function searchGoogleBooks(q: string): Promise<OnlineBookResult[]> {
   try {
+    const cleanIsbn = q.replace(/[-\s]/g, '');
+    const gbQuery = /^\d{10}(\d{3})?$/.test(cleanIsbn) ? `isbn:${cleanIsbn}` : q;
     const gbRes = await fetch(
-      `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=10`
+      `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(gbQuery)}&maxResults=10`
     );
     if (!gbRes.ok) return [];
     const json = await gbRes.json();

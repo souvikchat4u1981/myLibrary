@@ -7,6 +7,7 @@ export interface BookShelf {
   book_count?: number;
   child_count?: number;
   sample_images?: string | null;
+  parent_shelf_name?: string | null;
 }
 
 export type ReadingStatus = 'unread' | 'reading' | 'completed' | 'paused' | 'gave_up';
@@ -82,6 +83,7 @@ export interface ReadingLogEntry {
   author?: string | null;
   image?: string | null;
   rating?: number;
+  read_number?: number;
 }
 
 export interface BookNote {

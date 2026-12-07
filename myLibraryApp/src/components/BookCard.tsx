@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
 import type { Book, ReadingStatus } from '../types/library';
@@ -36,6 +36,10 @@ export const BookCard = React.memo(function BookCard({
   const { theme } = useTheme();
   const [imgFailed, setImgFailed] = useState(false);
   const coverUri = getBookCoverUri(book.image);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [coverUri]);
   const hasLocalSoftCopy = Boolean(book.digital_file_uri);
   const hasAnySoftCopy = hasLocalSoftCopy || Boolean(book.digital_file_name);
   const fileType = book.digital_file_type?.toUpperCase();
