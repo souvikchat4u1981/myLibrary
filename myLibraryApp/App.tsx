@@ -5,7 +5,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 import { getDatabase } from './src/db/database';
 import { ActivityScreen } from './src/screens/ActivityScreen';
@@ -22,31 +22,61 @@ const Stack = createNativeStackNavigator();
 
 function MainTabs() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
-        headerStyle: { backgroundColor: theme.card },
+        headerStyle: { backgroundColor: theme.card, elevation: 0, shadowOpacity: 0 },
         headerTintColor: theme.text,
-        tabBarStyle: { backgroundColor: theme.card, borderTopColor: theme.border },
+        tabBarShowLabel: true,
+        tabBarStyle: {
+          backgroundColor: theme.card,
+          borderTopColor: theme.border,
+          borderTopLeftRadius: 22,
+          borderTopRightRadius: 22,
+          height: 62 + insets.bottom,
+          paddingBottom: Math.max(8, insets.bottom),
+          paddingTop: 6,
+          elevation: 10,
+        },
         tabBarActiveTintColor: theme.primary,
         tabBarInactiveTintColor: theme.textMuted,
-        tabBarIcon: ({ color, size }) => {
+        tabBarLabelStyle: { fontSize: 10, fontWeight: '700' },
+        tabBarIcon: ({ color, size, focused }) => {
           const icons: Record<string, keyof typeof Ionicons.glyphMap> = {
-            Library: 'library-outline',
-            Shelves: 'folder-outline',
-            Reports: 'bar-chart-outline',
-            Activity: 'time-outline',
-            Settings: 'settings-outline',
+            Library: focused ? 'library' : 'library-outline',
+            Shelves: focused ? 'folder-open' : 'folder-open-outline',
+            Reports: focused ? 'bar-chart' : 'bar-chart-outline',
+            Activity: focused ? 'calendar' : 'calendar-outline',
+            Settings: focused ? 'settings' : 'settings-outline',
           };
+          if (focused) {
+            return (
+              <View
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 22,
+                  backgroundColor: theme.primary,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginTop: -18,
+                  elevation: 5,
+                }}
+              >
+                <Ionicons name={icons[route.name] ?? 'ellipse'} size={22} color="#FFFFFF" />
+              </View>
+            );
+          }
           return <Ionicons name={icons[route.name] ?? 'ellipse'} size={size} color={color} />;
         },
       })}
     >
-      <Tab.Screen name="Library" component={LibraryScreen} options={{ title: 'My Library' }} />
-      <Tab.Screen name="Shelves" component={ShelvesScreen} />
-      <Tab.Screen name="Reports" component={ReportsScreen} />
-      <Tab.Screen name="Activity" component={ActivityScreen} options={{ title: 'Borrows & Log' }} />
-      <Tab.Screen name="Settings" component={SettingsScreen} />
+      <Tab.Screen name="Library" component={LibraryScreen} options={{ headerShown: false }} />
+      <Tab.Screen name="Shelves" component={ShelvesScreen} options={{ headerShown: false }} />
+      <Tab.Screen name="Reports" component={ReportsScreen} options={{ headerShown: false }} />
+      <Tab.Screen name="Activity" component={ActivityScreen} options={{ headerShown: false }} />
+      <Tab.Screen name="Settings" component={SettingsScreen} options={{ headerShown: false }} />
     </Tab.Navigator>
   );
 }
@@ -85,12 +115,12 @@ function RootNavigator() {
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack.Navigator
         screenOptions={{
-          headerStyle: { backgroundColor: theme.card },
-          headerTintColor: theme.text,
+          headerStyle: { backgroundColor: theme.primary },
+          headerTintColor: '#FFFFFF',
         }}
       >
         <Stack.Screen name="MainTabs" component={MainTabs} options={{ headerShown: false }} />
-        <Stack.Screen name="BookDetail" component={BookDetailScreen} options={{ title: 'Book Details' }} />
+        <Stack.Screen name="BookDetail" component={BookDetailScreen} options={{ headerShown: false }} />
         <Stack.Screen name="BookForm" component={BookFormScreen} options={{ title: 'Add / Edit Book' }} />
         <Stack.Screen name="BookReader" component={BookReaderScreen} options={{ title: 'Reader' }} />
       </Stack.Navigator>

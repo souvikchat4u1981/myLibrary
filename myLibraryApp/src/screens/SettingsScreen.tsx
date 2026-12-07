@@ -14,8 +14,10 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DB_CONFIG } from '../config/dbConfig';
 import { useTheme } from '../context/ThemeContext';
+import { THEME_COLORS } from '../theme/colors';
 import { clearAllData } from '../db/database';
 import { createFullBackupZip, restoreBackupArchive } from '../utils/backupArchive';
 import {
@@ -27,7 +29,8 @@ import {
 import { importPostgresSqlDump } from '../utils/pgSqlImport';
 
 export function SettingsScreen() {
-  const { theme, isDark, toggleTheme } = useTheme();
+  const { theme, isDark, toggleTheme, colorKey, setColorKey } = useTheme();
+  const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState(false);
   const [progressText, setProgressText] = useState('');
   const [canCancelImport, setCanCancelImport] = useState(false);
@@ -226,7 +229,15 @@ export function SettingsScreen() {
   };
 
   return (
-    <ScrollView style={[styles.container, { backgroundColor: theme.bg }]} contentContainerStyle={{ padding: 16 }}>
+    <View style={[styles.container, { backgroundColor: theme.bg }]}>
+      <View style={[styles.heroBanner, { backgroundColor: theme.primary, paddingTop: 14 + insets.top, height: 130 + insets.top }]}>
+        <Text style={styles.heroTitle}>Settings</Text>
+        <Text style={styles.heroSub}>Media imports, WebP compression, backup & SQL dump</Text>
+      </View>
+      <ScrollView
+        style={[styles.container, { marginTop: -48, zIndex: 2 }]}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 40 }}
+      >
       <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
         <View style={styles.row}>
           <View>
@@ -234,6 +245,40 @@ export function SettingsScreen() {
             <Text style={[styles.sub, { color: theme.textMuted }]}>Switch app appearance</Text>
           </View>
           <Switch value={isDark} onValueChange={toggleTheme} />
+        </View>
+
+        <View style={{ marginTop: 14, paddingTop: 12, borderTopWidth: 0.5, borderColor: theme.border }}>
+          <Text style={[styles.title, { color: theme.text, marginBottom: 8 }]}>Theme Color</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+            {THEME_COLORS.map((c) => {
+              const active = colorKey === c.key;
+              return (
+                <TouchableOpacity
+                  key={c.key}
+                  onPress={() => setColorKey(c.key)}
+                  style={{ alignItems: 'center', gap: 4 }}
+                >
+                  <View
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 17,
+                      backgroundColor: isDark ? c.primaryDark : c.primary,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderWidth: active ? 2.5 : 0,
+                      borderColor: theme.text,
+                    }}
+                  >
+                    {active ? <Ionicons name="checkmark" size={18} color="#FFF" /> : null}
+                  </View>
+                  <Text style={{ fontSize: 10, color: active ? theme.primary : theme.textMuted, fontWeight: active ? '700' : '500' }}>
+                    {c.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
         </View>
       </View>
 
@@ -456,11 +501,21 @@ export function SettingsScreen() {
         </View>
       </Modal>
     </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  heroBanner: {
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 26,
+    borderBottomRightRadius: 26,
+    zIndex: 0,
+  },
+  heroTitle: { color: '#FFFFFF', fontSize: 24, fontWeight: '800' },
+  heroSub: { color: 'rgba(255,255,255,0.82)', fontSize: 12, marginTop: 2 },
   card: { borderWidth: 1, borderRadius: 12, padding: 14, marginBottom: 14 },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   title: { fontSize: 15, fontWeight: '700' },

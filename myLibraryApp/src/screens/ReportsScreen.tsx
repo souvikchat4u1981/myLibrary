@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import {
   AnnualRewindData,
@@ -39,6 +40,7 @@ const DIMENSIONS: { key: BreakdownDimension | 'spend' | 'trends'; label: string 
 
 export function ReportsScreen() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [rewindYear, setRewindYear] = useState(() => new Date().getFullYear());
   const [rewind, setRewind] = useState<AnnualRewindData | null>(null);
@@ -109,7 +111,15 @@ export function ReportsScreen() {
   };
 
   return (
-    <ScrollView style={[styles.container, { backgroundColor: theme.bg }]} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
+    <View style={[styles.container, { backgroundColor: theme.bg }]}>
+      <View style={[styles.heroBanner, { backgroundColor: theme.primary, paddingTop: 14 + insets.top, height: 130 + insets.top }]}>
+        <Text style={styles.heroTitle}>Reports & Analytics</Text>
+        <Text style={styles.heroSub}>Library overview, reading trends & PDF/CSV exports</Text>
+      </View>
+      <ScrollView
+        style={[styles.container, { marginTop: -48, zIndex: 2 }]}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 4, paddingBottom: 40 }}
+      >
       {summary ? (
         <View style={styles.grid}>
           <KpiCard label="Total Books" value={String(summary.totalBooks)} sub={`${summary.totalCopies} copies`} theme={theme} />
@@ -226,6 +236,7 @@ export function ReportsScreen() {
         )}
       </View>
     </ScrollView>
+    </View>
   );
 }
 
@@ -241,6 +252,15 @@ function KpiCard({ label, value, sub, theme }: { label: string; value: string; s
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  heroBanner: {
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 26,
+    borderBottomRightRadius: 26,
+    zIndex: 0,
+  },
+  heroTitle: { color: '#FFFFFF', fontSize: 24, fontWeight: '800' },
+  heroSub: { color: 'rgba(255,255,255,0.82)', fontSize: 12, marginTop: 2 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 12 },
   kpiCard: { width: '48.5%', borderWidth: 1, borderRadius: 12, padding: 12 },
   kpiLabel: { fontSize: 11, fontWeight: '600' },

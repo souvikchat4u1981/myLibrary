@@ -14,6 +14,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookCard } from '../components/BookCard';
 import { useTheme } from '../context/ThemeContext';
 import { searchBooks } from '../services/bookService';
@@ -32,6 +33,7 @@ const SHELF_PAGE_SIZE = 25;
 
 export function ShelvesScreen() {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
 
   const [breadcrumbs, setBreadcrumbs] = useState<{ id: number; name: string }[]>([
@@ -170,31 +172,42 @@ export function ShelvesScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
-      {/* Search Bar */}
-      <View style={[styles.searchRow, { backgroundColor: theme.card, borderColor: theme.border }]}>
-        <Ionicons name="search" size={18} color={theme.textMuted} />
-        <TextInput
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          placeholder="Search shelf or author folder..."
-          placeholderTextColor={theme.textMuted}
-          style={[styles.searchInput, { color: theme.text }]}
-        />
-        {searchQuery.length > 0 ? (
-          <TouchableOpacity onPress={() => setSearchQuery('')}>
-            <Ionicons name="close-circle" size={18} color={theme.textMuted} />
+      {/* Curved Hero Banner */}
+      <View style={[styles.heroBanner, { backgroundColor: theme.primary, paddingTop: 14 + insets.top, height: 130 + insets.top }]}>
+        <View style={styles.heroTopRow}>
+          <View>
+            <Text style={styles.heroTitle}>Shelves</Text>
+            <Text style={styles.heroSub}>
+              {allShelves.length} shelves in {breadcrumbs[breadcrumbs.length - 1].name}
+            </Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => setViewMode((v) => (v === 'list' ? 'grid' : 'list'))}
+            style={styles.heroIconBtn}
+          >
+            <Ionicons
+              name={viewMode === 'list' ? 'grid-outline' : 'list-outline'}
+              size={20}
+              color="#FFF"
+            />
           </TouchableOpacity>
-        ) : null}
-        <TouchableOpacity
-          onPress={() => setViewMode((v) => (v === 'list' ? 'grid' : 'list'))}
-          style={{ padding: 4 }}
-        >
-          <Ionicons
-            name={viewMode === 'list' ? 'grid-outline' : 'list-outline'}
-            size={20}
-            color={theme.primary}
+        </View>
+
+        <View style={[styles.searchRow, { backgroundColor: theme.card, borderColor: 'transparent' }]}>
+          <Ionicons name="search" size={18} color={theme.textMuted} />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search shelf or author folder..."
+            placeholderTextColor={theme.textMuted}
+            style={[styles.searchInput, { color: theme.text }]}
           />
-        </TouchableOpacity>
+          {searchQuery.length > 0 ? (
+            <TouchableOpacity onPress={() => setSearchQuery('')}>
+              <Ionicons name="close-circle" size={18} color={theme.textMuted} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
       </View>
 
       {/* Sort Chips */}
@@ -449,15 +462,36 @@ export function ShelvesScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  heroBanner: {
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 26,
+    borderBottomRightRadius: 26,
+    elevation: 4,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  heroTitle: { color: '#FFFFFF', fontSize: 24, fontWeight: '800' },
+  heroSub: { color: 'rgba(255,255,255,0.82)', fontSize: 12, marginTop: 2 },
+  heroIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: 14,
-    marginTop: 10,
     paddingHorizontal: 12,
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
-    height: 42,
+    height: 44,
     gap: 8,
   },
   searchInput: { flex: 1, fontSize: 14 },

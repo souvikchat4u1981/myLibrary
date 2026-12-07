@@ -17,7 +17,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FireworksOverlay } from '../components/FireworksOverlay';
 import { StarRatingInput } from '../components/StarRatingInput';
 import { useTheme } from '../context/ThemeContext';
-import { getBookCoverUri } from '../utils/mediaPaths';
 import {
   attachSoftCopy,
   deleteBook,
@@ -31,15 +30,27 @@ import {
   addBookNote,
   addReadingLog,
   deleteBookNote,
+  getBookCompletedInfo,
   getBookNotes,
   updateBookProgressAndRating,
 } from '../services/readingLogService';
 import type { Book, BookNote, ReadingStatus } from '../types/library';
+import { getBookCoverUri } from '../utils/mediaPaths';
 
 function formatBytes(bytes: number): string {
   if (!bytes) return '0 KB';
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatOrdinal(n: number): string {
+  if (n <= 0) return 'First reading';
+  const m = n % 100;
+  if (m >= 11 && m <= 13) return `${n}th reading`;
+  if (n % 10 === 1) return `${n}st reading`;
+  if (n % 10 === 2) return `${n}nd reading`;
+  if (n % 10 === 3) return `${n}rd reading`;
+  return `${n}th reading`;
 }
 
 export function BookDetailScreen() {
@@ -52,6 +63,8 @@ export function BookDetailScreen() {
   const [book, setBook] = useState<Book | null>(null);
   const [busy, setBusy] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const [descExpanded, setDescExpanded] = useState(false);
+  const [completedCount, setCompletedCount] = useState(0);
 
   useEffect(() => {
     setImgFailed(false);
@@ -74,9 +87,14 @@ export function BookDetailScreen() {
   const [showFireworks, setShowFireworks] = useState(false);
 
   const loadBook = useCallback(async () => {
-    const [data, notes] = await Promise.all([getBookById(bookId), getBookNotes(bookId)]);
+    const [data, notes, compInfo] = await Promise.all([
+      getBookById(bookId),
+      getBookNotes(bookId),
+      getBookCompletedInfo(bookId),
+    ]);
     setBook(data);
     setBookNotes(notes);
+    setCompletedCount(compInfo.count);
   }, [bookId]);
 
   useFocusEffect(
@@ -173,288 +191,400 @@ export function BookDetailScreen() {
   };
 
   const coverUri = getBookCoverUri(book.image);
+  const shelfPath = book.parent_shelf_name
+    ? `${book.parent_shelf_name} › ${book.shelf_name || ''}`
+    : book.shelf_name || 'Unassigned';
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-    <ScrollView
-      style={[styles.container, { backgroundColor: theme.bg }]}
-      contentContainerStyle={{ padding: 16, paddingBottom: 28 + insets.bottom }}
-    >
-      {/* Header Card */}
-      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-        {coverUri && !imgFailed ? (
-          <Image
-            source={{ uri: coverUri }}
-            onError={() => setImgFailed(true)}
-            resizeMode="contain"
-            style={{ width: '100%', height: 210, borderRadius: 10, marginBottom: 12 }}
-          />
-        ) : null}
-        <Text style={[styles.title, { color: theme.text }]}>{book.book_name}</Text>
-        {book.book_name_in_english ? (
-          <Text style={[styles.subtitle, { color: theme.textMuted }]}>{book.book_name_in_english}</Text>
-        ) : null}
-        <Text style={[styles.author, { color: theme.primary }]}>
-          {book.author || 'Unknown Author'}
-        </Text>
-
-        {book.is_wishlist ? (
-          <TouchableOpacity
-            onPress={async () => {
-              await moveWishlistToLibrary(book.book_id);
-              loadBook();
-            }}
-            style={[styles.primaryBtn, { backgroundColor: theme.success, marginTop: 12 }]}
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={{ paddingBottom: 28 + insets.bottom }}
+      >
+        {/* Curved Hero Header */}
+        <View style={styles.heroOuter}>
+          <View
+            style={[
+              styles.heroBg,
+              { backgroundColor: theme.primary, paddingTop: 10 + insets.top },
+            ]}
           >
-            <Ionicons name="checkmark-circle-outline" size={18} color="#FFF" />
-            <Text style={styles.btnText}>Purchased — Move to Library</Text>
-          </TouchableOpacity>
-        ) : null}
-      </View>
-
-      {/* Soft Copy & Reader Section */}
-      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-        <Text style={[styles.sectionTitle, { color: theme.text }]}>Soft Copy & Reader</Text>
-
-        {book.digital_file_uri ? (
-          <View>
-            <View style={[styles.fileBox, { backgroundColor: theme.cardAlt }]}>
-              <Ionicons name="document-text-outline" size={22} color={theme.primary} />
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.fileName, { color: theme.text }]} numberOfLines={1}>
-                  {book.digital_file_name}
-                </Text>
-                <Text style={[styles.fileMeta, { color: theme.textMuted }]}>
-                  {book.digital_file_type?.toUpperCase()} • {formatBytes(book.digital_file_size)}
-                </Text>
+            {/* Top Nav Row */}
+            <View style={styles.heroNavRow}>
+              <TouchableOpacity onPress={() => navigation.goBack()} style={styles.heroIconBtn}>
+                <Ionicons name="arrow-back" size={22} color="#FFF" />
+              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <TouchableOpacity
+                  onPress={() => navigation.navigate('BookForm', { bookId: book.book_id })}
+                  style={styles.heroIconBtn}
+                >
+                  <Ionicons name="create-outline" size={20} color="#FFF" />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setBorrowModal(true)} style={styles.heroIconBtn}>
+                  <Ionicons name="people-outline" size={20} color="#FFF" />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={handleDeleteBook} style={styles.heroIconBtn}>
+                  <Ionicons name="trash-outline" size={20} color="#FFF" />
+                </TouchableOpacity>
               </View>
             </View>
 
-            <View style={styles.rowGap}>
+            <Text style={styles.heroTitle} numberOfLines={2}>
+              {book.book_name}
+            </Text>
+            {book.book_name_in_english ? (
+              <Text style={styles.heroEngTitle} numberOfLines={1}>
+                {book.book_name_in_english}
+              </Text>
+            ) : null}
+
+            <View style={styles.heroBodyRow}>
+              <View style={{ width: 112 }} />
+              <View style={{ flex: 1, paddingTop: 4 }}>
+                <Text style={styles.heroAuthor} numberOfLines={2}>
+                  {book.author || 'Unknown Author'}
+                </Text>
+                {book.publication ? (
+                  <Text style={styles.heroMeta} numberOfLines={1}>
+                    {book.publication}
+                  </Text>
+                ) : null}
+                <Text style={styles.heroMeta}>
+                  {completedCount > 0 ? formatOrdinal(completedCount) : 'First reading'}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Overlapping Cover on Left */}
+          <View style={[styles.coverFloat, { backgroundColor: theme.cardAlt, borderColor: theme.card }]}>
+            {coverUri && !imgFailed ? (
+              <Image
+                source={{ uri: coverUri }}
+                onError={() => setImgFailed(true)}
+                resizeMode="cover"
+                style={{ width: '100%', height: '100%' }}
+              />
+            ) : (
+              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.primaryLight }}>
+                <Ionicons name="book-outline" size={36} color={theme.primary} />
+              </View>
+            )}
+          </View>
+
+          {/* Overlapping Quick Action Pill on Right */}
+          <View style={[styles.quickPill, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            {book.digital_file_uri ? (
               <TouchableOpacity
                 onPress={() => navigation.navigate('BookReader', { bookId: book.book_id })}
-                style={[styles.primaryBtn, { backgroundColor: theme.primary, flex: 1 }]}
+                style={styles.quickPillBtn}
               >
-                <Ionicons name="book-outline" size={18} color="#FFF" />
-                <Text style={styles.btnText}>
-                  Read {book.digital_file_type?.toUpperCase()}
-                </Text>
+                <Ionicons name="book-outline" size={22} color={theme.primary} />
               </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={handleDeleteSoftCopy}
-                disabled={busy}
-                style={[styles.outlineBtn, { borderColor: theme.danger }]}
-              >
-                <Ionicons name="trash-outline" size={18} color={theme.danger} />
-                <Text style={{ color: theme.danger, fontWeight: '600', fontSize: 13 }}>
-                  Delete File
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ) : (
-          <View>
-            {book.digital_file_name ? (
-              <Text style={[styles.fileMeta, { color: theme.warning, marginBottom: 8 }]}>
-                Web filename recorded: {book.digital_file_name} (attach file on this phone to read offline)
-              </Text>
             ) : (
-              <Text style={[styles.fileMeta, { color: theme.textMuted, marginBottom: 8 }]}>
-                No PDF or EPUB attached yet.
-              </Text>
-            )}
-            <TouchableOpacity
-              onPress={handleAttach}
-              disabled={busy}
-              style={[styles.primaryBtn, { backgroundColor: theme.primary }]}
-            >
-              <Ionicons name="cloud-upload-outline" size={18} color="#FFF" />
-              <Text style={styles.btnText}>Attach PDF / EPUB</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-      </View>
-
-      {/* Reading Status */}
-      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <Text style={[styles.sectionTitle, { color: theme.text, marginBottom: 0 }]}>Reading Status</Text>
-          {book.last_reading_date ? (
-            <Text style={{ color: theme.textMuted, fontSize: 12 }}>
-              Date: {book.last_reading_date.slice(0, 10)}
-            </Text>
-          ) : null}
-        </View>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {(
-            [
-              { key: 'unread', label: 'To Read' },
-              { key: 'reading', label: 'Reading' },
-              { key: 'completed', label: 'Completed' },
-              { key: 'paused', label: 'Paused' },
-              { key: 'gave_up', label: 'Gave Up' },
-            ] as { key: ReadingStatus; label: string }[]
-          ).map((st) => {
-            const active = book.reading_status === st.key;
-            return (
               <TouchableOpacity
-                key={st.key}
-                onPress={() => handleStatusChange(st.key)}
-                style={{
-                  paddingHorizontal: 12,
-                  paddingVertical: 7,
-                  borderRadius: 8,
-                  borderWidth: 1,
-                  backgroundColor: active ? theme.primary : theme.cardAlt,
-                  borderColor: active ? theme.primary : theme.border,
-                }}
+                onPress={() => navigation.navigate('MainTabs', { screen: 'Activity' })}
+                style={styles.quickPillBtn}
               >
-                <Text style={{ color: active ? '#FFF' : theme.text, fontWeight: '600', fontSize: 12 }}>
-                  {st.label}
-                </Text>
+                <Ionicons name="stopwatch-outline" size={22} color={theme.primary} />
               </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        {/* Page Progress Bar & Star Rating */}
-        <View style={{ marginTop: 14 }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
-            <Text style={{ color: theme.textMuted, fontSize: 12 }}>
-              Progress: {book.current_page ?? 0} / {book.total_pages ?? 0} pages
-              {book.total_pages && book.total_pages > 0
-                ? ` (${Math.min(100, Math.round(((book.current_page ?? 0) / book.total_pages) * 100))}%)`
-                : ''}
-            </Text>
-            <TouchableOpacity
-              onPress={() => {
-                setCurPageInput(String(book.current_page ?? 0));
-                setTotPageInput(String(book.total_pages ?? 0));
-                setReviewInput(book.review ?? '');
-                setProgressModal(true);
-              }}
-            >
-              <Text style={{ color: theme.primary, fontSize: 12, fontWeight: '700' }}>Update Pages</Text>
+            )}
+            <View style={[styles.quickDivider, { backgroundColor: theme.border }]} />
+            <TouchableOpacity onPress={() => setNoteModal(true)} style={styles.quickPillBtn}>
+              <Ionicons name="document-text-outline" size={22} color={theme.primary} />
             </TouchableOpacity>
           </View>
-          <View style={{ height: 7, borderRadius: 4, backgroundColor: theme.cardAlt, overflow: 'hidden' }}>
-            <View
-              style={{
-                height: 7,
-                backgroundColor: theme.primary,
-                width: `${
-                  book.total_pages && book.total_pages > 0
-                    ? Math.min(100, Math.round(((book.current_page ?? 0) / book.total_pages) * 100))
-                    : 0
-                }%`,
-              }}
-            />
-          </View>
-
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12 }}>
-            <Text style={{ color: theme.textMuted, fontSize: 12, marginRight: 4 }}>Rating:</Text>
-            <StarRatingInput
-              value={book.rating ?? 0}
-              size={34}
-              onChange={async (val) => {
-                setBook((prev) => (prev ? { ...prev, rating: val } : prev));
-                await updateBookProgressAndRating(
-                  book.book_id,
-                  book.current_page ?? 0,
-                  book.total_pages ?? 0,
-                  val,
-                  book.review ?? null
-                );
-              }}
-            />
-          </View>
         </View>
-      </View>
 
-      {/* Quotes & Notes */}
-      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-          <Text style={[styles.sectionTitle, { color: theme.text, marginBottom: 0 }]}>
-            Quotes & Notes ({bookNotes.length})
-          </Text>
-          <TouchableOpacity onPress={() => setNoteModal(true)}>
-            <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 13 }}>+ Add</Text>
-          </TouchableOpacity>
-        </View>
-        {bookNotes.length === 0 ? (
-          <Text style={{ color: theme.textMuted, fontSize: 12 }}>No quotes or notes saved yet.</Text>
-        ) : (
-          bookNotes.map((n) => (
-            <View key={n.note_id} style={{ paddingVertical: 8, borderTopWidth: 0.5, borderColor: theme.border, flexDirection: 'row', gap: 8 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: theme.primary, fontSize: 10, fontWeight: '700' }}>
-                  {n.note_type.toUpperCase()} {n.page_number ? `• p. ${n.page_number}` : ''}
-                </Text>
-                <Text style={{ color: theme.text, fontSize: 13, marginTop: 2 }}>{n.content}</Text>
+        {/* Horizontal Info Tiles */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.tilesRow}
+        >
+          <InfoTile
+            icon="happy-outline"
+            label="Ownership"
+            value={(book.ownership_status || 'owned').toUpperCase()}
+            theme={theme}
+          />
+          <InfoTile
+            icon="book-outline"
+            label="Book type"
+            value={book.format || 'Paperback'}
+            theme={theme}
+          />
+          {book.language ? (
+            <InfoTile icon="language-outline" label="Language" value={book.language} theme={theme} />
+          ) : null}
+          {book.genere ? (
+            <InfoTile icon="pricetag-outline" label="Genre" value={book.genere} theme={theme} />
+          ) : null}
+          {book.price ? (
+            <InfoTile icon="cash-outline" label="Price" value={`₹${book.price}`} theme={theme} />
+          ) : null}
+          {book.publishing_year ? (
+            <InfoTile icon="calendar-outline" label="Year" value={book.publishing_year} theme={theme} />
+          ) : null}
+          {book.isbn ? (
+            <InfoTile icon="barcode-outline" label="ISBN" value={book.isbn} theme={theme} />
+          ) : null}
+        </ScrollView>
+
+        <View style={{ paddingHorizontal: 16 }}>
+          {book.is_wishlist ? (
+            <TouchableOpacity
+              onPress={async () => {
+                await moveWishlistToLibrary(book.book_id);
+                loadBook();
+              }}
+              style={[styles.primaryBtn, { backgroundColor: theme.success, marginBottom: 12 }]}
+            >
+              <Ionicons name="checkmark-circle-outline" size={18} color="#FFF" />
+              <Text style={styles.btnText}>Purchased — Move to Library</Text>
+            </TouchableOpacity>
+          ) : null}
+
+          {/* Collapsible Description */}
+          {book.description ? (
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setDescExpanded((e) => !e)}
+              style={{ marginBottom: 14 }}
+            >
+              <View style={styles.descHeader}>
+                <Text style={[styles.descTitle, { color: theme.textMuted }]}>Description</Text>
+                <View style={[styles.descLine, { backgroundColor: theme.border }]} />
+                <Ionicons
+                  name={descExpanded ? 'chevron-up-circle' : 'chevron-down-circle'}
+                  size={20}
+                  color={theme.textMuted}
+                />
               </View>
-              <TouchableOpacity onPress={() => deleteBookNote(n.note_id).then(loadBook)}>
-                <Ionicons name="trash-outline" size={16} color={theme.danger} />
+              <HtmlDescription
+                html={book.description}
+                theme={theme}
+                numberOfLines={descExpanded ? undefined : 2}
+              />
+            </TouchableOpacity>
+          ) : null}
+
+          {/* Shelf & Tags Quick Rows */}
+          <View style={styles.metaList}>
+            <View style={styles.metaListRow}>
+              <Ionicons name="folder-outline" size={18} color={theme.textMuted} />
+              <Text style={{ color: theme.text, fontSize: 13, fontWeight: '600', flex: 1 }}>
+                {shelfPath}
+              </Text>
+            </View>
+            {book.tags ? (
+              <View style={styles.metaListRow}>
+                <Ionicons name="pricetags-outline" size={18} color={theme.textMuted} />
+                <Text style={{ color: theme.textMuted, fontSize: 13, flex: 1 }}>{book.tags}</Text>
+              </View>
+            ) : null}
+            {book.series_name ? (
+              <View style={styles.metaListRow}>
+                <Ionicons name="albums-outline" size={18} color={theme.textMuted} />
+                <Text style={{ color: theme.textMuted, fontSize: 13, flex: 1 }}>
+                  {book.series_name}
+                  {book.series_volume ? ` #${book.series_volume}` : ''}
+                  {book.series_total ? ` of ${book.series_total}` : ''}
+                </Text>
+              </View>
+            ) : null}
+            {book.translator ? (
+              <View style={styles.metaListRow}>
+                <Ionicons name="person-outline" size={18} color={theme.textMuted} />
+                <Text style={{ color: theme.textMuted, fontSize: 13, flex: 1 }}>
+                  Translator: {book.translator}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          {/* Bookmark Progress Card */}
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => {
+              setCurPageInput(String(book.current_page ?? 0));
+              setTotPageInput(String(book.total_pages ?? 0));
+              setReviewInput(book.review ?? '');
+              setProgressModal(true);
+            }}
+            style={[styles.bookmarkCard, { backgroundColor: theme.card, borderColor: theme.border }]}
+          >
+            <View style={styles.bookmarkStrip} />
+            <Ionicons name="bookmark" size={28} color="#FACC15" style={styles.bookmarkRibbon} />
+            <View style={{ alignItems: 'center', paddingTop: 10 }}>
+              <Text style={{ color: theme.text, fontSize: 22, fontWeight: '800' }}>
+                p. {book.current_page ?? 0}{' '}
+                <Text style={{ color: theme.textMuted, fontSize: 14, fontWeight: '600' }}>
+                  / {book.total_pages ?? 0} ✎
+                </Text>
+              </Text>
+              <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 4 }}>
+                Tap to change progress
+              </Text>
+            </View>
+          </TouchableOpacity>
+
+          {/* Reading Status & Rating */}
+          <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <Text style={[styles.sectionTitle, { color: theme.text, marginBottom: 0 }]}>Reading Status</Text>
+              {book.last_reading_date ? (
+                <Text style={{ color: theme.textMuted, fontSize: 12 }}>
+                  Date: {book.last_reading_date.slice(0, 10)}
+                </Text>
+              ) : null}
+            </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {(
+                [
+                  { key: 'unread', label: 'To Read' },
+                  { key: 'reading', label: 'Reading' },
+                  { key: 'completed', label: 'Completed' },
+                  { key: 'paused', label: 'Paused' },
+                  { key: 'gave_up', label: 'Gave Up' },
+                ] as { key: ReadingStatus; label: string }[]
+              ).map((st) => {
+                const active = book.reading_status === st.key;
+                return (
+                  <TouchableOpacity
+                    key={st.key}
+                    onPress={() => handleStatusChange(st.key)}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 7,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      backgroundColor: active ? theme.primary : theme.cardAlt,
+                      borderColor: active ? theme.primary : theme.border,
+                    }}
+                  >
+                    <Text style={{ color: active ? '#FFF' : theme.text, fontWeight: '600', fontSize: 12 }}>
+                      {st.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 14 }}>
+              <Text style={{ color: theme.textMuted, fontSize: 12, marginRight: 4 }}>Rating:</Text>
+              <StarRatingInput
+                value={book.rating ?? 0}
+                size={34}
+                onChange={async (val) => {
+                  setBook((prev) => (prev ? { ...prev, rating: val } : prev));
+                  await updateBookProgressAndRating(
+                    book.book_id,
+                    book.current_page ?? 0,
+                    book.total_pages ?? 0,
+                    val,
+                    book.review ?? null
+                  );
+                }}
+              />
+            </View>
+          </View>
+
+          {/* Soft Copy & Reader */}
+          <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>Soft Copy & Reader</Text>
+
+            {book.digital_file_uri ? (
+              <View>
+                <View style={[styles.fileBox, { backgroundColor: theme.cardAlt }]}>
+                  <Ionicons name="document-text-outline" size={22} color={theme.primary} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.fileName, { color: theme.text }]} numberOfLines={1}>
+                      {book.digital_file_name}
+                    </Text>
+                    <Text style={[styles.fileMeta, { color: theme.textMuted }]}>
+                      {book.digital_file_type?.toUpperCase()} • {formatBytes(book.digital_file_size)}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.rowGap}>
+                  <TouchableOpacity
+                    onPress={() => navigation.navigate('BookReader', { bookId: book.book_id })}
+                    style={[styles.primaryBtn, { backgroundColor: theme.primary, flex: 1 }]}
+                  >
+                    <Ionicons name="book-outline" size={18} color="#FFF" />
+                    <Text style={styles.btnText}>
+                      Read {book.digital_file_type?.toUpperCase()}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={handleDeleteSoftCopy}
+                    disabled={busy}
+                    style={[styles.outlineBtn, { borderColor: theme.danger }]}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={theme.danger} />
+                    <Text style={{ color: theme.danger, fontWeight: '600', fontSize: 13 }}>
+                      Delete File
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : (
+              <View>
+                {book.digital_file_name ? (
+                  <Text style={[styles.fileMeta, { color: theme.warning, marginBottom: 8 }]}>
+                    Web filename recorded: {book.digital_file_name} (attach file on this phone to read offline)
+                  </Text>
+                ) : (
+                  <Text style={[styles.fileMeta, { color: theme.textMuted, marginBottom: 8 }]}>
+                    No PDF or EPUB attached yet.
+                  </Text>
+                )}
+                <TouchableOpacity
+                  onPress={handleAttach}
+                  disabled={busy}
+                  style={[styles.primaryBtn, { backgroundColor: theme.primary }]}
+                >
+                  <Ionicons name="cloud-upload-outline" size={18} color="#FFF" />
+                  <Text style={styles.btnText}>Attach PDF / EPUB</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+
+          {/* Quotes & Notes */}
+          <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <Text style={[styles.sectionTitle, { color: theme.text, marginBottom: 0 }]}>
+                Quotes & Notes ({bookNotes.length})
+              </Text>
+              <TouchableOpacity onPress={() => setNoteModal(true)}>
+                <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 13 }}>+ Add</Text>
               </TouchableOpacity>
             </View>
-          ))
-        )}
-      </View>
-
-      {/* Book Info */}
-      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-        <Text style={[styles.sectionTitle, { color: theme.text }]}>Details</Text>
-        <InfoRow label="Parent Shelf" value={book.parent_shelf_name} theme={theme} />
-        <InfoRow label="Shelf" value={book.shelf_name || 'Unassigned'} theme={theme} />
-        <InfoRow label="Genre" value={book.genere} theme={theme} />
-        <InfoRow label="Language" value={book.language} theme={theme} />
-        <InfoRow label="Publication" value={book.publication} theme={theme} />
-        <InfoRow label="Year" value={book.publishing_year} theme={theme} />
-        <InfoRow label="ISBN" value={book.isbn} theme={theme} />
-        <InfoRow label="Format" value={book.format} theme={theme} />
-        <InfoRow label="Translator" value={book.translator} theme={theme} />
-        <InfoRow
-          label="Series"
-          value={
-            book.series_name
-              ? `${book.series_name}${book.series_volume ? ` #${book.series_volume}` : ''}${book.series_total ? ` of ${book.series_total}` : ''}`
-              : null
-          }
-          theme={theme}
-        />
-        <InfoRow label="Tags" value={book.tags} theme={theme} />
-        <InfoRow label="Ownership" value={book.ownership_status ? book.ownership_status.toUpperCase() : null} theme={theme} />
-        <InfoRow label="Store" value={book.store_location} theme={theme} />
-        <InfoRow label="Price" value={book.price ? `₹${book.price}` : null} theme={theme} />
-        <InfoRow label="Copies" value={String(book.copy ?? 1)} theme={theme} />
-        {book.description ? <HtmlDescription html={book.description} theme={theme} /> : null}
-      </View>
-
-      {/* Actions */}
-      <View style={styles.rowGap}>
-        <TouchableOpacity
-          onPress={() => setBorrowModal(true)}
-          style={[styles.outlineBtn, { borderColor: theme.primary, flex: 1 }]}
-        >
-          <Ionicons name="people-outline" size={18} color={theme.primary} />
-          <Text style={{ color: theme.primary, fontWeight: '600' }}>Lend Book</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={() => navigation.navigate('BookForm', { bookId: book.book_id })}
-          style={[styles.outlineBtn, { borderColor: theme.primary, flex: 1 }]}
-        >
-          <Ionicons name="create-outline" size={18} color={theme.primary} />
-          <Text style={{ color: theme.primary, fontWeight: '600' }}>Edit</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={handleDeleteBook}
-          style={[styles.outlineBtn, { borderColor: theme.danger }]}
-        >
-          <Ionicons name="trash-outline" size={18} color={theme.danger} />
-        </TouchableOpacity>
-      </View>
+            {bookNotes.length === 0 ? (
+              <Text style={{ color: theme.textMuted, fontSize: 12 }}>No quotes or notes saved yet.</Text>
+            ) : (
+              bookNotes.map((n) => (
+                <View key={n.note_id} style={{ paddingVertical: 8, borderTopWidth: 0.5, borderColor: theme.border, flexDirection: 'row', gap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: theme.primary, fontSize: 10, fontWeight: '700' }}>
+                      {n.note_type.toUpperCase()} {n.page_number ? `• p. ${n.page_number}` : ''}
+                    </Text>
+                    <Text style={{ color: theme.text, fontSize: 13, marginTop: 2 }}>{n.content}</Text>
+                  </View>
+                  <TouchableOpacity onPress={() => deleteBookNote(n.note_id).then(loadBook)}>
+                    <Ionicons name="trash-outline" size={16} color={theme.danger} />
+                  </TouchableOpacity>
+                </View>
+              ))
+            )}
+          </View>
+        </View>
+      </ScrollView>
 
       {/* Borrow Modal */}
       <Modal visible={borrowModal} transparent animationType="fade">
@@ -607,8 +737,21 @@ export function BookDetailScreen() {
           </View>
         </View>
       </Modal>
-    </ScrollView>
-    <FireworksOverlay visible={showFireworks} onFinish={() => setShowFireworks(false)} />
+      <FireworksOverlay visible={showFireworks} onFinish={() => setShowFireworks(false)} />
+    </View>
+  );
+}
+
+function InfoTile({ icon, label, value, theme }: { icon: any; label: string; value: string; theme: any }) {
+  return (
+    <View style={[styles.infoTile, { backgroundColor: theme.card, borderColor: theme.border }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <Ionicons name={icon} size={13} color={theme.textMuted} />
+        <Text style={{ color: theme.textMuted, fontSize: 11 }}>{label}</Text>
+      </View>
+      <Text style={{ color: theme.text, fontSize: 13, fontWeight: '700', marginTop: 4 }} numberOfLines={1}>
+        {value}
+      </Text>
     </View>
   );
 }
@@ -624,7 +767,15 @@ function decodeEntities(str: string): string {
     .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
 }
 
-function HtmlDescription({ html, theme }: { html: string; theme: any }) {
+function HtmlDescription({
+  html,
+  theme,
+  numberOfLines,
+}: {
+  html: string;
+  theme: any;
+  numberOfLines?: number;
+}) {
   const normalized = html
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, '\n')
@@ -636,7 +787,7 @@ function HtmlDescription({ html, theme }: { html: string; theme: any }) {
   let italic = false;
 
   return (
-    <Text style={[styles.desc, { color: theme.textMuted }]}>
+    <Text style={[styles.desc, { color: theme.textMuted }]} numberOfLines={numberOfLines}>
       {tokens.map((tok, idx) => {
         const lower = tok.toLowerCase();
         if (lower === '<b>' || lower === '<strong>') {
@@ -674,23 +825,91 @@ function HtmlDescription({ html, theme }: { html: string; theme: any }) {
   );
 }
 
-function InfoRow({ label, value, theme }: { label: string; value?: string | null; theme: any }) {
-  if (!value) return null;
-  return (
-    <View style={styles.infoRow}>
-      <Text style={[styles.infoLabel, { color: theme.textMuted }]}>{label}</Text>
-      <Text style={[styles.infoVal, { color: theme.text }]}>{value}</Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   container: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  card: { borderWidth: 1, borderRadius: 12, padding: 14, marginBottom: 12 },
-  title: { fontSize: 20, fontWeight: '800' },
-  subtitle: { fontSize: 14, marginTop: 2 },
-  author: { fontSize: 14, fontWeight: '600', marginTop: 6 },
+  heroOuter: { position: 'relative', marginBottom: 24 },
+  heroBg: {
+    paddingHorizontal: 16,
+    paddingBottom: 38,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
+  },
+  heroNavRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  heroIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroTitle: { color: '#FFFFFF', fontSize: 22, fontWeight: '800' },
+  heroEngTitle: { color: 'rgba(255,255,255,0.78)', fontSize: 13, marginTop: 2 },
+  heroBodyRow: { flexDirection: 'row', gap: 14, marginTop: 12, minHeight: 92 },
+  heroAuthor: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  heroMeta: { color: 'rgba(255,255,255,0.82)', fontSize: 12, marginTop: 4 },
+  coverFloat: {
+    position: 'absolute',
+    left: 16,
+    bottom: -14,
+    width: 104,
+    height: 148,
+    borderRadius: 10,
+    borderWidth: 2,
+    overflow: 'hidden',
+    elevation: 6,
+  },
+  quickPill: {
+    position: 'absolute',
+    right: 16,
+    bottom: -18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 24,
+    borderWidth: 1,
+    paddingHorizontal: 6,
+    paddingVertical: 6,
+    elevation: 5,
+  },
+  quickPillBtn: { paddingHorizontal: 14, paddingVertical: 4 },
+  quickDivider: { width: 1, height: 22 },
+  tilesRow: { paddingHorizontal: 16, paddingVertical: 8, gap: 10, marginBottom: 8 },
+  infoTile: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    minWidth: 105,
+  },
+  descHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
+  descTitle: { fontSize: 12, fontWeight: '700' },
+  descLine: { flex: 1, height: 1 },
+  metaList: { gap: 8, marginBottom: 14 },
+  metaListRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  bookmarkCard: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 18,
+    marginBottom: 12,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  bookmarkStrip: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 5,
+    backgroundColor: '#FDE68A',
+  },
+  bookmarkRibbon: { position: 'absolute', top: -2, left: 16 },
+  card: { borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 12 },
   sectionTitle: { fontSize: 15, fontWeight: '700', marginBottom: 10 },
   fileBox: {
     flexDirection: 'row',
@@ -729,14 +948,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
   },
-  infoRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
-  },
-  infoLabel: { fontSize: 13 },
-  infoVal: { fontSize: 13, fontWeight: '600', maxWidth: '65%', textAlign: 'right' },
-  desc: { fontSize: 13, marginTop: 10, lineHeight: 19 },
+  desc: { fontSize: 13, lineHeight: 19 },
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.5)',

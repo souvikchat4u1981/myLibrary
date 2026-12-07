@@ -138,28 +138,47 @@ export function LibraryScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
-      {/* Search Bar */}
-      <View style={[styles.searchRow, { backgroundColor: theme.card, borderColor: theme.border }]}>
-        <Ionicons name="search" size={20} color={theme.textMuted} />
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Search Bengali/English name, author, ISBN, shelf..."
-          placeholderTextColor={theme.textMuted}
-          style={[styles.searchInput, { color: theme.text }]}
-          returnKeyType="search"
-        />
-        {query.length > 0 ? (
-          <TouchableOpacity onPress={() => setQuery('')}>
-            <Ionicons name="close-circle" size={20} color={theme.textMuted} />
-          </TouchableOpacity>
-        ) : null}
-        <TouchableOpacity onPress={openScanner} style={styles.iconBtn}>
-          <Ionicons name="barcode-outline" size={22} color={theme.primary} />
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => setFilterModalVisible(true)} style={styles.iconBtn}>
-          <Ionicons name="options-outline" size={22} color={theme.primary} />
-        </TouchableOpacity>
+      {/* Curved Header Banner */}
+      <View
+        style={[
+          styles.heroBanner,
+          { backgroundColor: theme.primary, paddingTop: 14 + insets.top, height: 130 + insets.top },
+        ]}
+      >
+        <View style={styles.heroTopRow}>
+          <View>
+            <Text style={styles.heroTitle}>My Library</Text>
+            <Text style={styles.heroSub}>
+              {total} {filters.onlyWishlist ? 'wishlist items' : 'books'} in collection
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <TouchableOpacity onPress={openScanner} style={styles.heroIconBtn}>
+              <Ionicons name="barcode-outline" size={20} color="#FFF" />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setFilterModalVisible(true)} style={styles.heroIconBtn}>
+              <Ionicons name="options-outline" size={20} color="#FFF" />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Search Bar inside Hero */}
+        <View style={[styles.searchRow, { backgroundColor: theme.card, borderColor: 'transparent' }]}>
+          <Ionicons name="search" size={18} color={theme.textMuted} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search book, author, ISBN, shelf, tag..."
+            placeholderTextColor={theme.textMuted}
+            style={[styles.searchInput, { color: theme.text }]}
+            returnKeyType="search"
+          />
+          {query.length > 0 ? (
+            <TouchableOpacity onPress={() => setQuery('')}>
+              <Ionicons name="close-circle" size={18} color={theme.textMuted} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
       </View>
 
       {/* Quick Filter Chips */}
@@ -459,15 +478,36 @@ export function LibraryScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  heroBanner: {
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 26,
+    borderBottomRightRadius: 26,
+    elevation: 4,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  heroTitle: { color: '#FFFFFF', fontSize: 24, fontWeight: '800' },
+  heroSub: { color: 'rgba(255,255,255,0.82)', fontSize: 12, marginTop: 2 },
+  heroIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: 14,
-    marginTop: 10,
     paddingHorizontal: 12,
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
-    height: 46,
+    height: 44,
     gap: 8,
   },
   searchInput: { flex: 1, fontSize: 14 },

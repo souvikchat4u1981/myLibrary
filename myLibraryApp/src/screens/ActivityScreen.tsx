@@ -409,8 +409,37 @@ export function ActivityScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
-      {/* Top Tabs */}
-      <View style={[styles.tabs, { borderColor: theme.border, backgroundColor: theme.card }]}>
+      {/* Curved Header Banner */}
+      <View
+        style={[
+          styles.heroBanner,
+          { backgroundColor: theme.primary, paddingTop: 14 + insets.top, height: 130 + insets.top },
+        ]}
+      >
+        <Text style={styles.heroTitle}>Reading & Activity</Text>
+        <Text style={styles.heroSub}>
+          {stats
+            ? `${stats.streakDays}d streak • ${stats.completedThisYear}/${stats.yearlyGoal} books this year`
+            : 'Track your daily reading, quotes & borrows'}
+        </Text>
+      </View>
+
+      {/* Floating Top Tabs */}
+      <View
+        style={[
+          styles.tabs,
+          {
+            borderColor: theme.border,
+            backgroundColor: theme.card,
+            marginHorizontal: 14,
+            marginTop: -44,
+            borderRadius: 14,
+            borderWidth: 1,
+            elevation: 4,
+            zIndex: 2,
+          },
+        ]}
+      >
         {[
           { key: 'calendar', label: 'Calendar' },
           { key: 'timer', label: 'Timer' },
@@ -851,33 +880,75 @@ export function ActivityScreen() {
             data={notes}
             keyExtractor={(item) => String(item.note_id)}
             contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
+            ListHeaderComponent={
+              <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
+                <TouchableOpacity
+                  onPress={() => {
+                    if (randomNote) {
+                      Alert.alert(
+                        `${randomNote.book_name || 'Quote Memory'}`,
+                        `"${randomNote.content}"`
+                      );
+                    }
+                  }}
+                  style={[styles.memoTile, { backgroundColor: theme.primaryLight, borderColor: theme.primary }]}
+                >
+                  <Ionicons name="sparkles-outline" size={22} color={theme.primary} />
+                  <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13, marginTop: 6 }}>
+                    Random Note
+                  </Text>
+                  <Text style={{ color: theme.textMuted, fontSize: 11 }}>
+                    {randomNote ? 'Tap to recall' : 'No notes yet'}
+                  </Text>
+                </TouchableOpacity>
+
+                <View style={[styles.memoTile, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                  <Ionicons name="bookmarks-outline" size={22} color={theme.warning} />
+                  <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13, marginTop: 6 }}>
+                    Saved Quotes
+                  </Text>
+                  <Text style={{ color: theme.textMuted, fontSize: 11 }}>{notes.length} notes & quotes</Text>
+                </View>
+              </View>
+            }
             renderItem={({ item }) => (
-              <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-                <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                    <View
-                      style={[
-                        styles.pill,
-                        { backgroundColor: item.note_type === 'quote' ? theme.primaryLight : theme.cardAlt },
-                      ]}
-                    >
-                      <Text style={{ color: item.note_type === 'quote' ? theme.primary : theme.textMuted, fontSize: 10, fontWeight: '700' }}>
-                        {item.note_type.toUpperCase()}
+              <View style={[styles.quoteItemCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
+                      {item.book_name || 'My Library'}
+                    </Text>
+                    {item.author ? (
+                      <Text style={{ color: theme.textMuted, fontSize: 11 }} numberOfLines={1}>
+                        {item.author}
                       </Text>
-                    </View>
-                    {item.page_number ? (
-                      <Text style={{ color: theme.textMuted, fontSize: 11 }}>p. {item.page_number}</Text>
                     ) : null}
                   </View>
-                  <Text style={{ color: theme.text, fontSize: 13 }}>{item.content}</Text>
-                  <Text style={{ color: theme.textMuted, fontSize: 11, marginTop: 4 }}>{item.book_name}</Text>
+                  <View
+                    style={[
+                      styles.pill,
+                      { backgroundColor: item.note_type === 'quote' ? theme.primaryLight : theme.cardAlt },
+                    ]}
+                  >
+                    <Text style={{ color: item.note_type === 'quote' ? theme.primary : theme.textMuted, fontSize: 10, fontWeight: '700' }}>
+                      {item.note_type === 'quote' ? 'QUOTE' : 'NOTE'}
+                      {item.page_number ? ` • p.${item.page_number}` : ''}
+                    </Text>
+                  </View>
                 </View>
-                <TouchableOpacity onPress={() => setShareNoteItem(item)} style={{ padding: 4 }}>
-                  <Ionicons name="share-social-outline" size={18} color={theme.primary} />
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => deleteBookNote(item.note_id).then(loadAll)} style={{ padding: 4 }}>
-                  <Ionicons name="trash-outline" size={18} color={theme.danger} />
-                </TouchableOpacity>
+
+                <Text style={{ color: theme.text, fontSize: 14, lineHeight: 20 }}>
+                  {item.content}
+                </Text>
+
+                <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 14, marginTop: 10, paddingTop: 8, borderTopWidth: 0.5, borderColor: theme.border }}>
+                  <TouchableOpacity onPress={() => setShareNoteItem(item)}>
+                    <Ionicons name="share-social-outline" size={18} color={theme.primary} />
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => deleteBookNote(item.note_id).then(loadAll)}>
+                    <Ionicons name="trash-outline" size={18} color={theme.danger} />
+                  </TouchableOpacity>
+                </View>
               </View>
             )}
             ListEmptyComponent={
@@ -1343,6 +1414,27 @@ function StatPill({ icon, value, label, color, theme }: any) {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  heroBanner: {
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 26,
+    borderBottomRightRadius: 26,
+    zIndex: 0,
+  },
+  heroTitle: { color: '#FFFFFF', fontSize: 24, fontWeight: '800' },
+  heroSub: { color: 'rgba(255,255,255,0.82)', fontSize: 12, marginTop: 2 },
+  memoTile: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+  },
+  quoteItemCard: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 10,
+  },
   tabs: { flexDirection: 'row', borderBottomWidth: 1 },
   tab: { flex: 1, alignItems: 'center', paddingVertical: 12 },
   statsCard: { borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 10 },
