@@ -1,9 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { useTheme } from '../context/ThemeContext';
 import type { StatSlice } from '../services/readingLogService';
+import { ELEVATION } from '../theme/tokens';
+import { ScalePressable } from './ScalePressable';
 
 export const PIE_PALETTE = ['#3B82F6', '#2DD4BF', '#A855F7', '#F59E0B', '#10B981', '#EC4899'];
 
@@ -33,10 +35,11 @@ export function PieStatCard({ title, data, onPress }: Props) {
   let currentAngle = 0;
 
   return (
-    <TouchableOpacity
-      activeOpacity={0.85}
+    <ScalePressable
+      haptic="light"
+      scaleTo={0.98}
       onPress={onPress}
-      style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}
+      style={[styles.card, ELEVATION.card, { backgroundColor: theme.card, borderColor: theme.border }]}
     >
       <View style={styles.header}>
         <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
@@ -92,7 +95,7 @@ export function PieStatCard({ title, data, onPress }: Props) {
           </View>
         </View>
       )}
-    </TouchableOpacity>
+    </ScalePressable>
   );
 }
 

@@ -6,6 +6,7 @@ import {
   FlatList,
   Image,
   KeyboardAvoidingView,
+  LayoutAnimation,
   Modal,
   Platform,
   ScrollView,
@@ -21,7 +22,7 @@ import { PIE_PALETTE, PieStatCard } from '../components/PieStatCard';
 import { ScalePressable } from '../components/ScalePressable';
 import { StarRatingDisplay, StarRatingInput } from '../components/StarRatingInput';
 import { useTheme } from '../context/ThemeContext';
-import { TOUCH } from '../theme/tokens';
+import { ELEVATION, RADIUS, TOUCH } from '../theme/tokens';
 import { searchBooks } from '../services/bookService';
 import { addBorrow, deleteBorrow, getBorrows, markBorrowReturned, updateBorrow } from '../services/borrowService';
 import {
@@ -90,6 +91,19 @@ export function ActivityScreen() {
     unit?: 'pages' | 'books';
     history?: StatBookDetail[];
   } | null>(null);
+  const [expandedStatKeys, setExpandedStatKeys] = useState<Record<string, boolean>>({});
+  const [allStatsExpanded, setAllStatsExpanded] = useState(false);
+
+  const openStatDetails = (payload: {
+    title: string;
+    items: StatSlice[];
+    unit?: 'pages' | 'books';
+    history?: StatBookDetail[];
+  }) => {
+    setExpandedStatKeys({});
+    setAllStatsExpanded(false);
+    setStatDetailModal(payload);
+  };
 
   // Calendar & Logs state
   const [monthCursor, setMonthCursor] = useState(() => {
@@ -1025,7 +1039,7 @@ export function ActivityScreen() {
             <TouchableOpacity
               activeOpacity={0.8}
               onPress={() =>
-                setStatDetailModal({
+                openStatDetails({
                   title: 'Reading History',
                   items: [],
                   history: detailedStats.history,
@@ -1057,7 +1071,7 @@ export function ActivityScreen() {
             <TouchableOpacity
               activeOpacity={0.8}
               onPress={() =>
-                setStatDetailModal({
+                openStatDetails({
                   title: 'Reading History',
                   items: [],
                   history: detailedStats.history,
@@ -1085,22 +1099,22 @@ export function ActivityScreen() {
             <PieStatCard
               title="Pages read"
               data={detailedStats.byBook}
-              onPress={() => setStatDetailModal({ title: 'Pages read by Book', items: detailedStats.byBook, unit: 'pages' })}
+              onPress={() => openStatDetails({ title: 'Pages read by Book', items: detailedStats.byBook, unit: 'pages' })}
             />
             <PieStatCard
               title="Statistics by author"
               data={detailedStats.byAuthor}
-              onPress={() => setStatDetailModal({ title: 'Books by Author', items: detailedStats.byAuthor, unit: 'books' })}
+              onPress={() => openStatDetails({ title: 'Books by Author', items: detailedStats.byAuthor, unit: 'books' })}
             />
             <PieStatCard
               title="Statistics by publisher"
               data={detailedStats.byPublisher}
-              onPress={() => setStatDetailModal({ title: 'Books by Publisher', items: detailedStats.byPublisher, unit: 'books' })}
+              onPress={() => openStatDetails({ title: 'Books by Publisher', items: detailedStats.byPublisher, unit: 'books' })}
             />
             <PieStatCard
               title="Statistics by genre"
               data={detailedStats.byGenre}
-              onPress={() => setStatDetailModal({ title: 'Books by Genre', items: detailedStats.byGenre, unit: 'books' })}
+              onPress={() => openStatDetails({ title: 'Books by Genre', items: detailedStats.byGenre, unit: 'books' })}
             />
           </ScrollView>
 
@@ -1805,28 +1819,97 @@ export function ActivityScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
-      {/* Stat Breakdown Details Modal */}
-      <Modal visible={statDetailModal !== null} animationType="slide">
-        <View style={[styles.container, { backgroundColor: theme.bg, padding: 16, paddingTop: 16 + insets.top, paddingBottom: insets.bottom }]}>
-          <View style={styles.modalHeader}>
-            <Text style={{ fontSize: 18, fontWeight: '700', color: theme.text }}>
-              {statDetailModal?.title}
-            </Text>
-            <TouchableOpacity onPress={() => setStatDetailModal(null)} hitSlop={TOUCH.hitSlop}>
-              <Ionicons name="close" size={24} color={theme.text} />
-            </TouchableOpacity>
+      {/* Stat Breakdown Details Modal (Curved Hero Header + Modern Cards + Expand/Compress) */}
+      <Modal visible={statDetailModal !== null} animationType="slide" onRequestClose={() => setStatDetailModal(null)}>
+        <View style={[styles.container, { backgroundColor: theme.bg, paddingBottom: insets.bottom }]}>
+          <View
+            style={[
+              styles.heroBanner,
+              {
+                backgroundColor: theme.primary,
+                paddingTop: 14,
+                paddingBottom: 16,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              },
+            ]}
+          >
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={styles.heroTitle} numberOfLines={1}>
+                {statDetailModal?.title}
+              </Text>
+              <Text style={styles.heroSub}>
+                {statDetailModal?.history
+                  ? `${statDetailModal.history.length} reading entries`
+                  : `${statDetailModal?.items?.length ?? 0} categories • Tap any card to expand`}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              {!statDetailModal?.history && (statDetailModal?.items?.length ?? 0) > 0 ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                    const next = !allStatsExpanded;
+                    setAllStatsExpanded(next);
+                    const map: Record<string, boolean> = {};
+                    if (next) {
+                      (statDetailModal?.items ?? []).forEach((it, idx) => {
+                        map[`${it.label}-${idx}`] = true;
+                      });
+                    }
+                    setExpandedStatKeys(map);
+                  }}
+                  hitSlop={TOUCH.hitSlop}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: RADIUS.pill,
+                    backgroundColor: 'rgba(255,255,255,0.2)',
+                  }}
+                >
+                  <Ionicons
+                    name={allStatsExpanded ? 'contract-outline' : 'expand-outline'}
+                    size={14}
+                    color="#FFFFFF"
+                  />
+                  <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
+                    {allStatsExpanded ? 'Compress' : 'Expand'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                onPress={() => setStatDetailModal(null)}
+                hitSlop={TOUCH.hitSlop}
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 17,
+                  backgroundColor: 'rgba(255,255,255,0.2)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Ionicons name="close" size={20} color="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
           </View>
+          <View style={{ flex: 1, paddingHorizontal: 14, paddingTop: 12 }}>
           {statDetailModal?.history ? (
             <FlatList
               data={statDetailModal.history}
               keyExtractor={(item, i) => `hist-${item.book_id}-${item.reading_date}-${i}`}
               renderItem={({ item }) => (
-                <TouchableOpacity
+                <ScalePressable
+                  haptic="light"
                   onPress={() => {
                     setStatDetailModal(null);
                     navigation.navigate('BookDetail', { bookId: item.book_id });
                   }}
-                  style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}
+                  style={[styles.card, ELEVATION.card, { backgroundColor: theme.card, borderColor: theme.border, borderRadius: RADIUS.md }]}
                 >
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }}>
@@ -1841,7 +1924,7 @@ export function ActivityScreen() {
                     </Text>
                   </View>
                   <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
-                </TouchableOpacity>
+                </ScalePressable>
               )}
               ListEmptyComponent={
                 <Text style={{ color: theme.textMuted, textAlign: 'center', marginTop: 40 }}>
@@ -1861,13 +1944,18 @@ export function ActivityScreen() {
                 const pct = Math.round((item.value / totalVal) * 100);
                 const sliceColor = PIE_PALETTE[index % PIE_PALETTE.length];
                 const unitLabel = statDetailModal?.unit ?? '';
+                const rowKey = `${item.label}-${index}`;
+                const hasBooks = Boolean(item.books && item.books.length > 0);
+                const isExpanded = Boolean(expandedStatKeys[rowKey]);
                 return (
                   <View
                     style={[
                       styles.card,
+                      ELEVATION.card,
                       {
                         backgroundColor: theme.card,
                         borderColor: theme.border,
+                        borderRadius: RADIUS.md,
                         flexDirection: 'column',
                         alignItems: 'stretch',
                         gap: 8,
@@ -1875,9 +1963,12 @@ export function ActivityScreen() {
                     ]}
                   >
                     <TouchableOpacity
-                      disabled={!item.book_id}
+                      activeOpacity={0.75}
                       onPress={() => {
-                        if (item.book_id) {
+                        if (hasBooks) {
+                          LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                          setExpandedStatKeys((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }));
+                        } else if (item.book_id) {
                           setStatDetailModal(null);
                           navigation.navigate('BookDetail', { bookId: item.book_id });
                         }
@@ -1887,7 +1978,7 @@ export function ActivityScreen() {
                       <View
                         style={{
                           width: 6,
-                          height: 30,
+                          height: 32,
                           borderRadius: 3,
                           backgroundColor: sliceColor,
                         }}
@@ -1896,11 +1987,32 @@ export function ActivityScreen() {
                         <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }}>
                           {item.label}
                         </Text>
-                        <Text style={{ color: theme.textMuted, fontSize: 12 }}>
-                          {item.value} {unitLabel} ({pct}%)
+                        <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 1 }}>
+                          {item.value} {unitLabel} • {pct}%
+                          {hasBooks ? ` • ${item.books!.length} ${item.books!.length === 1 ? 'log' : 'logs'}` : ''}
                         </Text>
                       </View>
-                      {item.book_id ? (
+                      {hasBooks ? (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          {item.book_id ? (
+                            <TouchableOpacity
+                              hitSlop={TOUCH.hitSlop}
+                              onPress={() => {
+                                setStatDetailModal(null);
+                                navigation.navigate('BookDetail', { bookId: item.book_id });
+                              }}
+                              style={{ padding: 4 }}
+                            >
+                              <Ionicons name="open-outline" size={16} color={theme.primary} />
+                            </TouchableOpacity>
+                          ) : null}
+                          <Ionicons
+                            name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                            size={18}
+                            color={theme.textMuted}
+                          />
+                        </View>
+                      ) : item.book_id ? (
                         <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
                       ) : null}
                     </TouchableOpacity>
@@ -1924,17 +2036,26 @@ export function ActivityScreen() {
                       />
                     </View>
 
-                    {/* Books & Dates Breakdown */}
-                    {item.books && item.books.length > 0 ? (
-                      <View style={{ paddingTop: 4, borderTopWidth: 1, borderTopColor: theme.border, gap: 6 }}>
-                        {item.books.map((bk, bIdx) => (
-                          <TouchableOpacity
+                    {/* Expandable Books & Dates Breakdown */}
+                    {isExpanded && hasBooks ? (
+                      <View style={{ paddingTop: 6, borderTopWidth: 1, borderTopColor: theme.border, gap: 6 }}>
+                        {item.books!.map((bk, bIdx) => (
+                          <ScalePressable
                             key={`${bk.book_id}-${bk.reading_date}-${bIdx}`}
+                            haptic="light"
                             onPress={() => {
                               setStatDetailModal(null);
                               navigation.navigate('BookDetail', { bookId: bk.book_id });
                             }}
-                            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 2 }}
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              paddingVertical: 6,
+                              paddingHorizontal: 8,
+                              borderRadius: RADIUS.sm,
+                              backgroundColor: theme.cardAlt,
+                            }}
                           >
                             <View style={{ flex: 1, paddingRight: 8 }}>
                               {!item.book_id ? (
@@ -1947,10 +2068,8 @@ export function ActivityScreen() {
                                 {bk.pages_read > 0 ? ` • ${bk.pages_read}p` : ''}
                               </Text>
                             </View>
-                            {!item.book_id ? (
-                              <Ionicons name="chevron-forward" size={15} color={theme.textMuted} />
-                            ) : null}
-                          </TouchableOpacity>
+                            <Ionicons name="chevron-forward" size={15} color={theme.textMuted} />
+                          </ScalePressable>
                         ))}
                       </View>
                     ) : null}
@@ -1964,6 +2083,7 @@ export function ActivityScreen() {
               }
             />
           )}
+          </View>
         </View>
       </Modal>
 

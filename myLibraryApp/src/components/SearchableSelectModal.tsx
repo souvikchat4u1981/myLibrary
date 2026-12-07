@@ -12,6 +12,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
+import { ELEVATION, TOUCH } from '../theme/tokens';
+import { ScalePressable } from './ScalePressable';
 
 export interface SelectOption {
   label: string;
@@ -96,7 +98,7 @@ export function SearchableSelectModal({
       >
         <View style={styles.header}>
           <Text style={[styles.title, { color: theme.text }]}>{title}</Text>
-          <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+          <TouchableOpacity onPress={onClose} hitSlop={TOUCH.hitSlop}>
             <Ionicons name="close" size={24} color={theme.text} />
           </TouchableOpacity>
         </View>
@@ -182,13 +184,15 @@ export function SearchableSelectModal({
           renderItem={({ item }) => {
             const isSelected = value.trim().toLowerCase() === item.label.trim().toLowerCase();
             return (
-              <TouchableOpacity
+              <ScalePressable
+                haptic="light"
                 onPress={() => {
                   onSelect(item.label);
                   onClose();
                 }}
                 style={[
                   styles.optionRow,
+                  ELEVATION.card,
                   {
                     backgroundColor: isSelected ? theme.primaryLight : theme.card,
                     borderColor: isSelected ? theme.primary : theme.border,
@@ -231,7 +235,7 @@ export function SearchableSelectModal({
                 {isSelected ? (
                   <Ionicons name="checkmark-circle" size={20} color={theme.primary} />
                 ) : null}
-              </TouchableOpacity>
+              </ScalePressable>
             );
           }}
           ListEmptyComponent={
