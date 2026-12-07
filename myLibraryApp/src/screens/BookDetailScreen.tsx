@@ -33,6 +33,7 @@ import {
   getBookCompletedInfo,
   getBookNotes,
   updateBookProgressAndRating,
+  updateBookPublisherAndPages,
 } from '../services/readingLogService';
 import type { Book, BookNote, ReadingStatus } from '../types/library';
 import { getBookCoverUri } from '../utils/mediaPaths';
@@ -78,6 +79,9 @@ export function BookDetailScreen() {
   const [progressModal, setProgressModal] = useState(false);
   const [curPageInput, setCurPageInput] = useState('');
   const [totPageInput, setTotPageInput] = useState('');
+  const [pendingLogStatus, setPendingLogStatus] = useState<Exclude<ReadingStatus, 'unread'> | null>(null);
+  const [metaPublisher, setMetaPublisher] = useState('');
+  const [metaTotalPages, setMetaTotalPages] = useState('');
   const [reviewInput, setReviewInput] = useState('');
 
   const [noteModal, setNoteModal] = useState(false);
@@ -146,8 +150,7 @@ export function BookDetailScreen() {
     );
   };
 
-  const handleStatusChange = async (status: ReadingStatus) => {
-    if (status === book.reading_status) return;
+  const commitStatusChange = async (status: ReadingStatus, totalPagesOverride?: number) => {
     setBook((prev) => (prev ? { ...prev, reading_status: status } : prev));
     await updateReadingProgress(book.book_id, book.reading_progress ?? '', status);
     if (status !== 'unread') {
@@ -157,10 +160,26 @@ export function BookDetailScreen() {
         paused: 'Paused',
         gave_up: 'Gave Up',
       };
-      await addReadingLog({ book_id: book.book_id, status: labelMap[status] });
+      const totalPg = totalPagesOverride ?? (book.total_pages || 0);
+      await addReadingLog({
+        book_id: book.book_id,
+        status: labelMap[status],
+        pages_read: status === 'completed' && totalPg > 0 ? totalPg : 0,
+      });
     }
     if (status === 'completed') setShowFireworks(true);
     loadBook();
+  };
+
+  const handleStatusChange = async (status: ReadingStatus) => {
+    if (status === book.reading_status) return;
+    if (status !== 'unread' && (!book.publication?.trim() || !book.total_pages || book.total_pages <= 0)) {
+      setMetaPublisher(book.publication?.trim() ?? '');
+      setMetaTotalPages(book.total_pages && book.total_pages > 0 ? String(book.total_pages) : '');
+      setPendingLogStatus(status);
+      return;
+    }
+    await commitStatusChange(status);
   };
 
   const handleBorrowSave = async () => {
@@ -315,6 +334,9 @@ export function BookDetailScreen() {
             value={book.format || 'Paperback'}
             theme={theme}
           />
+          {book.publication ? (
+            <InfoTile icon="business-outline" label="Publisher" value={book.publication} theme={theme} />
+          ) : null}
           {book.language ? (
             <InfoTile icon="language-outline" label="Language" value={book.language} theme={theme} />
           ) : null}
@@ -732,6 +754,72 @@ export function BookDetailScreen() {
                 style={[styles.primaryBtn, { backgroundColor: theme.primary, paddingHorizontal: 18 }]}
               >
                 <Text style={styles.btnText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+      {/* Mandatory Publisher & Pages Modal for Reading Log */}
+      <Modal visible={pendingLogStatus !== null} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
+            <Text style={[styles.sectionTitle, { color: theme.text, marginBottom: 6 }]}>
+              Publisher & Pages Required
+            </Text>
+            <Text style={{ color: theme.textMuted, fontSize: 12, marginBottom: 12 }}>
+              Please enter the publisher and total page count before logging this book.
+            </Text>
+            <Text style={{ color: theme.textMuted, fontSize: 12, marginBottom: 4 }}>Publisher *</Text>
+            <TextInput
+              value={metaPublisher}
+              onChangeText={setMetaPublisher}
+              placeholder="Enter publisher name"
+              placeholderTextColor={theme.textMuted}
+              style={[
+                styles.input,
+                { color: theme.text, borderColor: !metaPublisher.trim() ? theme.warning : theme.border, marginBottom: 10 },
+              ]}
+            />
+            <Text style={{ color: theme.textMuted, fontSize: 12, marginBottom: 4 }}>Total Pages *</Text>
+            <TextInput
+              value={metaTotalPages}
+              onChangeText={setMetaTotalPages}
+              keyboardType="numeric"
+              placeholder="e.g. 240"
+              placeholderTextColor={theme.textMuted}
+              style={[
+                styles.input,
+                {
+                  color: theme.text,
+                  borderColor: (parseInt(metaTotalPages, 10) || 0) <= 0 ? theme.warning : theme.border,
+                  marginBottom: 14,
+                },
+              ]}
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 12 }}>
+              <TouchableOpacity onPress={() => setPendingLogStatus(null)} style={{ padding: 10 }}>
+                <Text style={{ color: theme.textMuted }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={async () => {
+                  const pub = metaPublisher.trim();
+                  const tot = parseInt(metaTotalPages, 10) || 0;
+                  if (!pub) {
+                    Alert.alert('Publisher Required', 'Please enter the publisher name.');
+                    return;
+                  }
+                  if (tot <= 0) {
+                    Alert.alert('Page Number Required', 'Please enter the total page count.');
+                    return;
+                  }
+                  const targetStatus = pendingLogStatus!;
+                  setPendingLogStatus(null);
+                  await updateBookPublisherAndPages(book.book_id, pub, tot);
+                  await commitStatusChange(targetStatus, tot);
+                }}
+                style={[styles.primaryBtn, { backgroundColor: theme.primary, paddingHorizontal: 18 }]}
+              >
+                <Text style={styles.btnText}>Save & Log</Text>
               </TouchableOpacity>
             </View>
           </View>

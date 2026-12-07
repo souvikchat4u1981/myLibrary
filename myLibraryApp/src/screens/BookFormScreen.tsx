@@ -20,7 +20,14 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import { useTheme } from '../context/ThemeContext';
-import { getBookById, saveBook, updateBookCover } from '../services/bookService';
+import { SearchableSelectModal, SelectOption } from '../components/SearchableSelectModal';
+import { CURATED_GENRES, GENRE_CATEGORIES } from '../data/genres';
+import {
+  getBookById,
+  getDistinctBookFieldOptions,
+  saveBook,
+  updateBookCover,
+} from '../services/bookService';
 import {
   fetchOnlineBookDetails,
   OnlineBookResult,
@@ -49,6 +56,12 @@ export function BookFormScreen() {
   const [shelfModal, setShelfModal] = useState(false);
   const [shelfSearch, setShelfSearch] = useState('');
   const [shelfLimit, setShelfLimit] = useState(30);
+  const [pickerModal, setPickerModal] = useState<'author' | 'genre' | 'publication' | null>(null);
+  const [authorOptions, setAuthorOptions] = useState<SelectOption[]>([]);
+  const [pubOptions, setPubOptions] = useState<SelectOption[]>([]);
+  const [genreOptions, setGenreOptions] = useState<SelectOption[]>(() =>
+    CURATED_GENRES.map((g) => ({ label: g.name, category: g.category, description: g.description }))
+  );
   const [genre, setGenre] = useState('');
   const [language, setLanguage] = useState('Bengali');
   const [publication, setPublication] = useState('');
@@ -88,6 +101,22 @@ export function BookFormScreen() {
 
   useEffect(() => {
     getAllShelvesFlat().then(setShelves);
+    getDistinctBookFieldOptions().then(({ authors, publications, genres }) => {
+      setAuthorOptions(authors.map((a) => ({ label: a })));
+      setPubOptions(publications.map((p) => ({ label: p })));
+      const curatedLower = new Set(CURATED_GENRES.map((g) => g.name.toLowerCase()));
+      const extraGenres: SelectOption[] = genres
+        .filter((g) => !curatedLower.has(g.toLowerCase()))
+        .map((g) => ({ label: g, category: 'In Library' }));
+      setGenreOptions([
+        ...CURATED_GENRES.map((g) => ({
+          label: g.name,
+          category: g.category,
+          description: g.description,
+        })),
+        ...extraGenres,
+      ]);
+    });
     if (bookId) {
       getBookById(bookId).then((b) => {
         if (!b) return;
@@ -134,6 +163,19 @@ export function BookFormScreen() {
     const js = `
       (function() {
         var out = {};
+        function clean(s) {
+          return (s || '').replace(/\\s+/g, ' ').trim();
+        }
+        function txt(sel) {
+          var el = document.querySelector(sel);
+          return el ? clean(el.textContent) : '';
+        }
+        function meta(name) {
+          var el = document.querySelector('meta[property="' + name + '"], meta[name="' + name + '"]');
+          return el ? clean(el.getAttribute('content')) : '';
+        }
+
+        // 1. JSON-LD (Book / Product)
         function findBookLd(node) {
           if (!node || typeof node !== 'object') return null;
           if (Array.isArray(node)) {
@@ -155,22 +197,22 @@ export function BookFormScreen() {
             var parsed = JSON.parse(scripts[i].textContent || '{}');
             var b = findBookLd(parsed);
             if (b) {
-              if (b.name) out.bookName = String(b.name);
+              if (b.name) out.bookName = clean(String(b.name));
               if (b.author) {
                 var a = Array.isArray(b.author) ? b.author[0] : b.author;
-                out.author = typeof a === 'object' ? (a.name || '') : String(a);
+                out.author = clean(typeof a === 'object' ? (a.name || '') : String(a));
               }
               if (b.publisher) {
                 var p = Array.isArray(b.publisher) ? b.publisher[0] : b.publisher;
-                out.publication = typeof p === 'object' ? (p.name || '') : String(p);
+                out.publication = clean(typeof p === 'object' ? (p.name || '') : String(p));
               }
               if (b.isbn) out.isbn = String(b.isbn).replace(/[^0-9Xx]/g, '');
-              if (b.numberOfPages) out.totalPages = String(b.numberOfPages);
+              if (b.numberOfPages) out.totalPages = String(b.numberOfPages).replace(/[^0-9]/g, '');
               if (b.datePublished) out.year = String(b.datePublished).slice(0, 4);
-              if (b.inLanguage) out.language = String(b.inLanguage);
-              if (b.bookFormat) out.format = String(b.bookFormat).replace('https://schema.org/', '');
-              if (b.genre) out.genre = Array.isArray(b.genre) ? String(b.genre[0]) : String(b.genre);
-              if (b.description) out.description = String(b.description);
+              if (b.inLanguage) out.language = clean(String(b.inLanguage));
+              if (b.bookFormat) out.format = clean(String(b.bookFormat).replace('https://schema.org/', ''));
+              if (b.genre) out.genre = clean(Array.isArray(b.genre) ? String(b.genre[0]) : String(b.genre));
+              if (b.description) out.description = clean(String(b.description));
               if (b.image) {
                 var im = Array.isArray(b.image) ? b.image[0] : b.image;
                 out.image = typeof im === 'object' ? (im.url || '') : String(im);
@@ -183,15 +225,319 @@ export function BookFormScreen() {
             }
           } catch (e) {}
         }
-        function meta(name) {
-          var el = document.querySelector('meta[property="' + name + '"], meta[name="' + name + '"]');
-          return el ? (el.getAttribute('content') || '') : '';
+
+        // 2. Amazon DOM extraction (Desktop + Mobile WebView)
+        var host = (window.location.hostname || '').toLowerCase();
+        if (host.indexOf('amazon.') !== -1) {
+          var amzTitle = txt('#productTitle') || txt('#ebooksProductTitle') || txt('h1#title span') || txt('h1#title');
+          if (amzTitle) out.bookName = amzTitle;
+
+          var amzAuthor =
+            txt('#bylineInfo .author a') ||
+            txt('.contributorNameID') ||
+            txt('#bylineInfo_feature_div .author a') ||
+            txt('#bylineInfo a');
+          if (!amzAuthor) {
+            var bylineRaw = txt('#bylineInfo') || txt('#bylineInfo_feature_div');
+            if (bylineRaw) {
+              amzAuthor = bylineRaw
+                .replace(/^by\\s+/i, '')
+                .replace(/\\((Author|Writer|Editor|Translator|Illustrator)\\)/gi, '')
+                .split(',')[0]
+                .trim();
+            }
+          }
+          if (amzAuthor) out.author = amzAuthor;
+
+          var amzImg = document.querySelector('#landingImage, #imgBlkFront, #main-image');
+          if (amzImg) {
+            out.image = amzImg.getAttribute('data-old-hires') || amzImg.getAttribute('src') || out.image;
+          }
+          var amzPrice = txt('.a-price .a-offscreen') || txt('#price') || txt('#kindle-price');
+          if (amzPrice) {
+            var pNum = amzPrice.replace(/[^0-9.]/g, '');
+            if (pNum) out.price = pNum;
+          }
+          var amzSub = txt('#productSubtitle');
+          if (amzSub) {
+            if (/hardcover/i.test(amzSub)) out.format = 'Hardcover';
+            else if (/paperback/i.test(amzSub)) out.format = 'Paperback';
+            else if (/kindle/i.test(amzSub)) out.format = 'eBook';
+          }
+          var amzDesc = txt('#bookDescription_feature_div .a-expander-content') || txt('#bookDescription_feature_div');
+          if (amzDesc) out.description = amzDesc;
+
+          // Amazon Mobile Rich Product Info (RPI) cards
+          var rpiPub = txt('#rpi-attribute-book_details-publisher .rpi-attribute-value');
+          if (rpiPub) out.publication = rpiPub.split('(')[0].split(';')[0].trim();
+          var rpiPages = txt('#rpi-attribute-book_details-fiona_pages .rpi-attribute-value');
+          if (rpiPages) {
+            var rpiPgM = rpiPages.match(/(\\d+)/);
+            if (rpiPgM) out.totalPages = rpiPgM[1];
+          }
+          var rpiLang = txt('#rpi-attribute-book_details-language .rpi-attribute-value');
+          if (rpiLang) out.language = rpiLang;
+          var rpiIsbn13 = txt('#rpi-attribute-book_details-isbn13 .rpi-attribute-value');
+          var rpiIsbn10 = txt('#rpi-attribute-book_details-isbn10 .rpi-attribute-value');
+          if (rpiIsbn13) out.isbn = rpiIsbn13.replace(/[^0-9Xx]/g, '');
+          else if (rpiIsbn10) out.isbn = rpiIsbn10.replace(/[^0-9Xx]/g, '');
+          var rpiDate = txt('#rpi-attribute-book_details-publication_date .rpi-attribute-value');
+          if (rpiDate) {
+            var rpiYr = rpiDate.match(/\\b(19|20)\\d{2}\\b/);
+            if (rpiYr) out.year = rpiYr[0];
+          }
+
+          var bullets = document.querySelectorAll(
+            '#detailBullets_feature_div li, #detailBulletsWrapper_feature_div li, #productDetails_detailBullets_sections1 tr, #productDetails_techSpec_section_1 tr, #productDetails_feature_div tr'
+          );
+          for (var i = 0; i < bullets.length; i++) {
+            var thEl = bullets[i].querySelector('th');
+            var tdEl = bullets[i].querySelector('td');
+            var lower = '';
+            var val = '';
+            if (thEl && tdEl) {
+              lower = clean(thEl.textContent).replace(/\\u200e|\\u200f/g, '').toLowerCase();
+              val = clean(tdEl.textContent).replace(/\\u200e|\\u200f/g, '');
+            } else {
+              var line = clean(bullets[i].textContent).replace(/\\u200e|\\u200f/g, '');
+              var colonIdx = line.indexOf(':');
+              if (colonIdx !== -1) {
+                lower = clean(line.slice(0, colonIdx)).toLowerCase();
+                val = clean(line.slice(colonIdx + 1));
+              }
+            }
+            if (!val) continue;
+            if (lower.indexOf('publisher') !== -1 && !out.publication) {
+              var pubClean = val.split('(')[0].split(';')[0].trim();
+              if (pubClean) out.publication = pubClean;
+              var yrMatch = val.match(/\\b(19|20)\\d{2}\\b/);
+              if (yrMatch && !out.year) out.year = yrMatch[0];
+            } else if (lower.indexOf('language') !== -1 && !out.language) {
+              out.language = val;
+            } else if (lower.indexOf('paperback') !== -1 || lower.indexOf('hardcover') !== -1) {
+              if (!out.format) out.format = lower.indexOf('hardcover') !== -1 ? 'Hardcover' : 'Paperback';
+              var pgMatch = val.match(/(\\d+)\\s*page/i);
+              if (pgMatch && !out.totalPages) out.totalPages = pgMatch[1];
+            } else if (lower.indexOf('print length') !== -1 && !out.totalPages) {
+              var pgMatch2 = val.match(/(\\d+)/);
+              if (pgMatch2) out.totalPages = pgMatch2[1];
+            } else if (lower.indexOf('isbn-13') !== -1 && !out.isbn) {
+              out.isbn = val.replace(/[^0-9Xx]/g, '');
+            } else if (lower.indexOf('isbn-10') !== -1 && !out.isbn) {
+              out.isbn = val.replace(/[^0-9Xx]/g, '');
+            }
+          }
+
+          // Fallback: scan visible innerText lines (catches collapsed/dynamic mobile Amazon layouts)
+          var bodyLines = (document.body && document.body.innerText ? document.body.innerText : '')
+            .split(/\\r?\\n/)
+            .map(function(l) { return clean(l).replace(/\\u200e|\\u200f/g, ''); })
+            .filter(Boolean);
+          for (var i = 0; i < bodyLines.length; i++) {
+            var bl = bodyLines[i];
+            var blLow = bl.toLowerCase();
+            var nextL = i + 1 < bodyLines.length ? bodyLines[i + 1] : '';
+            var afterColon = bl.indexOf(':') !== -1 ? clean(bl.slice(bl.indexOf(':') + 1)) : '';
+            var valL = afterColon || nextL;
+
+            if (!out.publisherDone && (blLow === 'publisher' || blLow.indexOf('publisher :') === 0 || blLow.indexOf('publisher:') === 0)) {
+              if (valL && !out.publication) {
+                out.publication = valL.split('(')[0].split(';')[0].trim();
+              }
+              var ym = (valL || '').match(/\\b(19|20)\\d{2}\\b/);
+              if (ym && !out.year) out.year = ym[0];
+              out.publisherDone = true;
+            } else if (!out.language && (blLow === 'language' || blLow.indexOf('language :') === 0 || blLow.indexOf('language:') === 0)) {
+              if (valL && valL.length < 40) out.language = valL;
+            } else if (!out.totalPages && (blLow === 'print length' || blLow === 'paperback' || blLow === 'hardcover' || blLow.indexOf('print length') === 0 || blLow.indexOf('paperback :') === 0 || blLow.indexOf('hardcover :') === 0)) {
+              if (!out.format && blLow.indexOf('hardcover') !== -1) out.format = 'Hardcover';
+              else if (!out.format && blLow.indexOf('paperback') !== -1) out.format = 'Paperback';
+              var pm = (afterColon || bl + ' ' + nextL).match(/(\\d+)\\s*page/i);
+              if (pm) out.totalPages = pm[1];
+            } else if (!out.isbn && (blLow === 'isbn-13' || blLow.indexOf('isbn-13') === 0)) {
+              var i13 = valL.replace(/[^0-9Xx]/g, '');
+              if (i13.length >= 10) out.isbn = i13;
+            } else if (!out.isbn && (blLow === 'isbn-10' || blLow.indexOf('isbn-10') === 0)) {
+              var i10 = valL.replace(/[^0-9Xx]/g, '');
+              if (i10.length >= 10) out.isbn = i10;
+            }
+          }
+          delete out.publisherDone;
         }
-        if (!out.bookName) out.bookName = meta('og:title') || document.title || '';
+
+        // 3. WooCommerce / BoiChitro DOM extraction
+        var wooTitle = txt('h1.product_title');
+        if (wooTitle) out.bookName = wooTitle;
+        var wooAttrs = document.querySelectorAll('.woocommerce-product-attributes tr, .shop_attributes tr');
+        for (var i = 0; i < wooAttrs.length; i++) {
+          var th = clean((wooAttrs[i].querySelector('th') || {}).textContent).toLowerCase();
+          var td = clean((wooAttrs[i].querySelector('td') || {}).textContent);
+          if (!td) continue;
+          if (th.indexOf('publisher') !== -1 || th.indexOf('publication') !== -1) out.publication = td;
+          else if (th.indexOf('author') !== -1) out.author = td;
+          else if (th.indexOf('language') !== -1) out.language = td;
+          else if (th.indexOf('binding') !== -1 || th.indexOf('format') !== -1) out.format = td;
+          else if (th.indexOf('year') !== -1) out.year = td.slice(0, 4);
+          else if (th.indexOf('page') !== -1) out.totalPages = td.replace(/[^0-9]/g, '');
+          else if (th.indexOf('isbn') !== -1) out.isbn = td.replace(/[^0-9Xx]/g, '');
+        }
+        if (!out.price) {
+          var wooPrice = txt('.summary .price ins .amount') || txt('.summary .price .amount');
+          if (wooPrice) {
+            var wp = wooPrice.replace(/[^0-9.]/g, '');
+            if (wp) out.price = wp;
+          }
+        }
+        if (!out.image) {
+          var wooImg = document.querySelector('.woocommerce-product-gallery__image img');
+          if (wooImg) out.image = wooImg.getAttribute('data-large_image') || wooImg.getAttribute('src') || '';
+        }
+        if (!out.description) {
+          var wooDesc = txt('#tab-description') || txt('.woocommerce-Tabs-panel--description');
+          if (wooDesc) out.description = wooDesc;
+        }
+
+        // 4. ReadBengaliBooks DOM extraction
+        if (host.indexOf('readbengalibooks') !== -1) {
+          var rbbBen = txt('.au-style');
+          var rbbEng = txt('.page-title .base');
+          if (rbbBen) out.bookName = rbbBen;
+          if (rbbEng) out.bookNameInEnglish = rbbEng;
+          var rbbTds = document.querySelectorAll('td[data-th]');
+          for (var i = 0; i < rbbTds.length; i++) {
+            var k = (rbbTds[i].getAttribute('data-th') || '').toLowerCase();
+            var v = clean(rbbTds[i].textContent);
+            if (!v) continue;
+            if (k === 'binding') out.format = v;
+            else if (k === 'publishing year') out.year = v.slice(0, 4);
+            else if (k === 'languages' || k === 'language') out.language = v;
+            else if (k === 'sku') out.isbn = v.replace(/[^0-9Xx]/g, '');
+            else if (k.indexOf('author') !== -1) out.author = v;
+            else if (k.indexOf('publish') !== -1) out.publication = v;
+            else if (k.indexOf('page') !== -1) out.totalPages = v.replace(/[^0-9]/g, '');
+          }
+        }
+
+        // 5. Book Look (Wix Stores) & Generic Wix / Book Site extraction
+        if (host.indexOf('booklook') !== -1 || document.querySelector('[data-hook="product-title"]')) {
+          var wixTitle = txt('[data-hook="product-title"]') || txt('h1');
+          if (wixTitle) out.bookName = wixTitle;
+          var wixPrice = txt('[data-hook="formatted-primary-price"]') || txt('[data-hook="product-price"]');
+          if (wixPrice) {
+            var wp2 = wixPrice.replace(/[^0-9.]/g, '');
+            if (wp2) out.price = wp2;
+          }
+          var wixDesc = txt('[data-hook="description"]') || txt('[data-hook="info-section-description"]');
+          if (wixDesc) out.description = wixDesc;
+          var wixImg = document.querySelector('[data-hook="product-image"] img, wow-image img');
+          if (wixImg && !out.image) out.image = wixImg.getAttribute('src') || '';
+          if (host.indexOf('booklook') !== -1 && !out.publication) {
+            out.publication = 'Book Look Publishing';
+          }
+        }
+
+        // 6. Flipkart DOM extraction
+        if (host.indexOf('flipkart') !== -1) {
+          var fkTitle = txt('span.VU-ZEz') || txt('span.B_NuCI') || txt('h1');
+          if (fkTitle) out.bookName = fkTitle;
+          var fkPrice = txt('div.Nx9bqj.CxhGGd') || txt('div._30jeq3._16Jk6d');
+          if (fkPrice) {
+            var fp = fkPrice.replace(/[^0-9.]/g, '');
+            if (fp) out.price = fp;
+          }
+          var fkRows = document.querySelectorAll('table tr');
+          for (var i = 0; i < fkRows.length; i++) {
+            var cells = fkRows[i].querySelectorAll('td');
+            if (cells.length >= 2) {
+              var fk = clean(cells[0].textContent).toLowerCase();
+              var fv = clean(cells[1].textContent);
+              if (!fv) continue;
+              if (fk.indexOf('author') !== -1) out.author = fv;
+              else if (fk.indexOf('publisher') !== -1) out.publication = fv;
+              else if (fk.indexOf('language') !== -1) out.language = fv;
+              else if (fk.indexOf('binding') !== -1) out.format = fv;
+              else if (fk.indexOf('page') !== -1) out.totalPages = fv.replace(/[^0-9]/g, '');
+              else if (fk.indexOf('isbn') !== -1) out.isbn = fv.replace(/[^0-9Xx]/g, '');
+              else if (fk.indexOf('year') !== -1 || fk.indexOf('edition') !== -1) {
+                var fky = fv.match(/\\b(19|20)\\d{2}\\b/);
+                if (fky) out.year = fky[0];
+              }
+            }
+          }
+        }
+
+        // 7. Goodreads DOM extraction
+        if (host.indexOf('goodreads') !== -1) {
+          var grTitle = txt('h1[data-testid="bookTitle"]') || txt('#bookTitle');
+          if (grTitle) out.bookName = grTitle;
+          var grAuthor = txt('[data-testid="name"]') || txt('.ContributorLink__name') || txt('a.authorName');
+          if (grAuthor) out.author = grAuthor;
+          var grPages = txt('[data-testid="pagesFormat"]');
+          if (grPages) {
+            var gpm = grPages.match(/(\\d+)\\s*page/i);
+            if (gpm) out.totalPages = gpm[1];
+            if (/hardcover/i.test(grPages)) out.format = 'Hardcover';
+            else if (/paperback/i.test(grPages)) out.format = 'Paperback';
+          }
+          var grGenre = txt('[data-testid="genresList"] a');
+          if (grGenre) out.genre = grGenre;
+          var grDesc = txt('[data-testid="description"]');
+          if (grDesc) out.description = grDesc;
+        }
+
+        // 8. Generic Key:Value scanner (works for BookLook info sections, OnlineCollegeStreet, etc.)
+        var scanNodes = document.querySelectorAll('[data-hook="description"] p, [data-hook="info-section-description"] p, .product-description p, table tr, .book-info li');
+        for (var i = 0; i < scanNodes.length; i++) {
+          var rawLine = clean(scanNodes[i].textContent);
+          if (!rawLine || rawLine.length > 140) continue;
+          var sep = rawLine.indexOf(':') !== -1 ? ':' : rawLine.indexOf('–') !== -1 ? '–' : '';
+          if (!sep) continue;
+          var lk = clean(rawLine.split(sep)[0]).toLowerCase();
+          var lv = clean(rawLine.slice(rawLine.indexOf(sep) + 1));
+          if (!lv) continue;
+          if (!out.author && (lk === 'author' || lk === 'writer' || lk === 'লেখক')) out.author = lv;
+          else if (!out.publication && (lk === 'publisher' || lk === 'publication' || lk === 'প্রকাশক' || lk === 'প্রকাশনী')) out.publication = lv;
+          else if (!out.totalPages && (lk === 'pages' || lk === 'page' || lk === 'total pages' || lk === 'পৃষ্ঠা')) {
+            var pDigits = lv.replace(/[^0-9]/g, '');
+            if (pDigits) out.totalPages = pDigits;
+          } else if (!out.isbn && lk.indexOf('isbn') !== -1) {
+            var isbnDigits = lv.replace(/[^0-9Xx]/g, '');
+            if (isbnDigits.length >= 10) out.isbn = isbnDigits;
+          } else if (!out.language && (lk === 'language' || lk === 'ভাষা')) out.language = lv;
+          else if (!out.format && (lk === 'binding' || lk === 'format' || lk === 'বাঁধাই')) out.format = lv;
+        }
+
+        // 9. Fallback meta tags & cleanup
+        if (!out.bookName) out.bookName = meta('og:title') || clean(document.title);
         if (!out.description) out.description = meta('og:description') || meta('description');
         if (!out.image) out.image = meta('og:image');
         if (!out.author) out.author = meta('book:author') || meta('author');
         if (!out.isbn) out.isbn = meta('book:isbn') || meta('books:isbn');
+
+        // Clean || separated titles (e.g. English || Author || Bengali || Category)
+        if (out.bookName && out.bookName.indexOf('||') !== -1) {
+          var parts = out.bookName.split('||').map(clean).filter(Boolean);
+          if (parts.length >= 3) {
+            if (!out.bookNameInEnglish) out.bookNameInEnglish = parts[0];
+            if (!out.author) out.author = parts[1];
+            out.bookName = parts[2];
+          } else if (parts.length === 2) {
+            out.bookName = parts[0];
+            if (!out.author) out.author = parts[1];
+          }
+        }
+
+        // Clean Amazon / Store suffixes & [Hardcover] / [Paperback] from title
+        if (out.bookName) {
+          var fmtMatch = out.bookName.match(/\\[(Hardcover|Paperback|Kindle Edition)\\]|\\((Hardcover|Paperback)\\)/i);
+          if (fmtMatch && !out.format) out.format = fmtMatch[1] || fmtMatch[2];
+          out.bookName = out.bookName
+            .replace(/\\s*:\\s*Amazon\\.[a-z.]+\\s*:\\s*Books.*$/i, '')
+            .replace(/\\s*[\\|\\-]\\s*(Amazon\\.[a-z.]+|Flipkart\\.com|Goodreads|BoiChitro|Book Look|BookLook|Online College Street|Rokomari\\.com|ReadBengaliBooks).*$/i, '')
+            .replace(/\\s*\\[(Hardcover|Paperback|Kindle Edition)\\].*$/i, '')
+            .trim();
+        }
+
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'bookExtract', data: out }));
       })();
       true;
@@ -213,6 +559,7 @@ export function BookFormScreen() {
       if (item.format) setFormat(item.format);
       if (item.price) setPrice(String(item.price));
       if (item.isbn) setIsbn(item.isbn);
+      if (item.totalPages) setTotalPages(String(item.totalPages));
       if (item.description) setDescription(item.description);
       if (item.image) setCoverImage(item.image);
       setOnlineModal(false);
@@ -394,7 +741,24 @@ export function BookFormScreen() {
 
       <Field label="Book Name *" value={bookName} onChangeText={setBookName} theme={theme} />
       <Field label="Book Name (English)" value={bookNameEng} onChangeText={setBookNameEng} theme={theme} />
-      <Field label="Author" value={author} onChangeText={setAuthor} theme={theme} />
+
+      <Text style={[styles.label, { color: theme.textMuted }]}>Author</Text>
+      <TouchableOpacity
+        onPress={() => setPickerModal('author')}
+        style={[styles.pickerBtn, { backgroundColor: theme.card, borderColor: theme.border }]}
+      >
+        <Text style={{ color: author ? theme.text : theme.textMuted, flex: 1 }} numberOfLines={1}>
+          {author || 'Select or add author...'}
+        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {author ? (
+            <TouchableOpacity onPress={() => setAuthor('')} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+              <Ionicons name="close-circle" size={18} color={theme.textMuted} />
+            </TouchableOpacity>
+          ) : null}
+          <Ionicons name="chevron-down" size={18} color={theme.textMuted} />
+        </View>
+      </TouchableOpacity>
 
       <Text style={[styles.label, { color: theme.textMuted }]}>Shelf</Text>
       <TouchableOpacity
@@ -407,7 +771,16 @@ export function BookFormScreen() {
 
       <View style={styles.row}>
         <View style={{ flex: 1 }}>
-          <Field label="Genre" value={genre} onChangeText={setGenre} theme={theme} />
+          <Text style={[styles.label, { color: theme.textMuted }]}>Genre</Text>
+          <TouchableOpacity
+            onPress={() => setPickerModal('genre')}
+            style={[styles.pickerBtn, { backgroundColor: theme.card, borderColor: theme.border, marginBottom: 10 }]}
+          >
+            <Text style={{ color: genre ? theme.text : theme.textMuted, flex: 1 }} numberOfLines={1}>
+              {genre || 'Select genre...'}
+            </Text>
+            <Ionicons name="chevron-down" size={18} color={theme.textMuted} />
+          </TouchableOpacity>
         </View>
         <View style={{ flex: 1 }}>
           <Field label="Language" value={language} onChangeText={setLanguage} theme={theme} />
@@ -416,7 +789,16 @@ export function BookFormScreen() {
 
       <View style={styles.row}>
         <View style={{ flex: 1 }}>
-          <Field label="Publication" value={publication} onChangeText={setPublication} theme={theme} />
+          <Text style={[styles.label, { color: theme.textMuted }]}>Publication</Text>
+          <TouchableOpacity
+            onPress={() => setPickerModal('publication')}
+            style={[styles.pickerBtn, { backgroundColor: theme.card, borderColor: theme.border, marginBottom: 10 }]}
+          >
+            <Text style={{ color: publication ? theme.text : theme.textMuted, flex: 1 }} numberOfLines={1}>
+              {publication || 'Select publisher...'}
+            </Text>
+            <Ionicons name="chevron-down" size={18} color={theme.textMuted} />
+          </TouchableOpacity>
         </View>
         <View style={{ flex: 1 }}>
           <Field label="Year" value={year} onChangeText={setYear} keyboardType="numeric" theme={theme} />
@@ -510,6 +892,55 @@ export function BookFormScreen() {
           {bookId ? 'Update Book' : 'Save Book'}
         </Text>
       </TouchableOpacity>
+
+      {/* Searchable Dropdown Modal for Author, Genre, Publication */}
+      <SearchableSelectModal
+        visible={pickerModal !== null}
+        title={
+          pickerModal === 'author'
+            ? 'Select Author'
+            : pickerModal === 'genre'
+              ? 'Select Genre'
+              : 'Select Publisher'
+        }
+        value={
+          pickerModal === 'author'
+            ? author
+            : pickerModal === 'genre'
+              ? genre
+              : publication
+        }
+        options={
+          pickerModal === 'author'
+            ? authorOptions
+            : pickerModal === 'genre'
+              ? genreOptions
+              : pubOptions
+        }
+        categories={pickerModal === 'genre' ? GENRE_CATEGORIES : undefined}
+        searchPlaceholder={
+          pickerModal === 'author'
+            ? 'Search author or type new...'
+            : pickerModal === 'genre'
+              ? 'Search genre or type new...'
+              : 'Search publisher or type new...'
+        }
+        onSelect={(val) => {
+          if (pickerModal === 'author') setAuthor(val);
+          else if (pickerModal === 'genre') setGenre(val);
+          else if (pickerModal === 'publication') setPublication(val);
+        }}
+        onAddNew={(val) => {
+          if (pickerModal === 'author') {
+            setAuthorOptions((prev) => [{ label: val, category: 'New' }, ...prev]);
+          } else if (pickerModal === 'genre') {
+            setGenreOptions((prev) => [{ label: val, category: 'Custom' }, ...prev]);
+          } else if (pickerModal === 'publication') {
+            setPubOptions((prev) => [{ label: val, category: 'New' }, ...prev]);
+          }
+        }}
+        onClose={() => setPickerModal(null)}
+      />
 
       {/* Shelf Picker Modal */}
       <Modal visible={shelfModal} animationType="slide">
@@ -679,6 +1110,7 @@ export function BookFormScreen() {
                 if (msg.type === 'bookExtract' && msg.data) {
                   const d = msg.data;
                   if (d.bookName) setBookName(d.bookName);
+                  if (d.bookNameInEnglish) setBookNameEng(d.bookNameInEnglish);
                   if (d.author) setAuthor(d.author);
                   if (d.publication) setPublication(d.publication);
                   if (d.isbn) setIsbn(d.isbn);

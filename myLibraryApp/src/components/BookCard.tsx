@@ -144,6 +144,7 @@ export const BookCard = React.memo(function BookCard({
           ) : null}
           <Text style={[styles.meta, { color: theme.textMuted }]} numberOfLines={1}>
             {book.author || 'Unknown Author'}
+            {book.publication ? ` • ${book.publication}` : ''}
           </Text>
           {shelfPath ? (
             <Text style={[styles.shelfMeta, { color: theme.primary }]} numberOfLines={1}>

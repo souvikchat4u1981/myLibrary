@@ -81,6 +81,8 @@ export interface ReadingLogEntry {
   end_page?: number;
   book_name?: string;
   author?: string | null;
+  publication?: string | null;
+  total_pages?: number;
   image?: string | null;
   rating?: number;
   read_number?: number;

@@ -4,6 +4,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import React, { useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   ScrollView,
@@ -15,11 +16,16 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import appConfig from '../../app.json';
 import { DB_CONFIG } from '../config/dbConfig';
 import { useTheme } from '../context/ThemeContext';
 import { THEME_COLORS } from '../theme/colors';
 import { clearAllData } from '../db/database';
-import { createFullBackupZip, restoreBackupArchive } from '../utils/backupArchive';
+import {
+  createDatabaseJsonBackup,
+  createFullBackupZip,
+  restoreBackupArchive,
+} from '../utils/backupArchive';
 import {
   bulkImportMediaFolder,
   ImportControl,
@@ -33,6 +39,7 @@ export function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState(false);
   const [progressText, setProgressText] = useState('');
+  const [backupProgressMode, setBackupProgressMode] = useState<'export' | 'restore' | null>(null);
   const [canCancelImport, setCanCancelImport] = useState(false);
   const importControlRef = useRef<ImportControl>({ cancelled: false });
   const [includeSoftCopiesInBackup, setIncludeSoftCopiesInBackup] = useState(false);
@@ -48,10 +55,12 @@ export function SettingsScreen() {
   const handleExportBackup = async () => {
     try {
       setBusy(true);
+      setBackupProgressMode('export');
       const { uri, imageCount, softCopyCount } = await createFullBackupZip(
         includeSoftCopiesInBackup,
         setProgressText
       );
+      setBackupProgressMode(null);
       await Sharing.shareAsync(uri, {
         mimeType: 'application/zip',
         dialogTitle: 'Export Full Library Backup (.zip)',
@@ -63,6 +72,27 @@ export function SettingsScreen() {
     } catch (e: any) {
       Alert.alert('Backup Error', e?.message ?? 'Failed to export backup.');
     } finally {
+      setBackupProgressMode(null);
+      setBusy(false);
+      setProgressText('');
+    }
+  };
+
+  const handleExportJsonBackup = async () => {
+    try {
+      setBusy(true);
+      setBackupProgressMode('export');
+      const { uri } = await createDatabaseJsonBackup(setProgressText);
+      setBackupProgressMode(null);
+      await Sharing.shareAsync(uri, {
+        mimeType: 'application/json',
+        dialogTitle: 'Export Database Backup (.json)',
+      });
+      Alert.alert('Backup Ready', 'Exported database (.json) successfully.');
+    } catch (e: any) {
+      Alert.alert('Backup Error', e?.message ?? 'Failed to export database.');
+    } finally {
+      setBackupProgressMode(null);
       setBusy(false);
       setProgressText('');
     }
@@ -75,6 +105,7 @@ export function SettingsScreen() {
       });
       if (res.canceled || !res.assets?.length) return;
       setBusy(true);
+      setBackupProgressMode('restore');
       const asset = res.assets[0];
       const { restoredImages, restoredBooks } = await restoreBackupArchive(
         asset.uri,
@@ -88,6 +119,7 @@ export function SettingsScreen() {
     } catch (e: any) {
       Alert.alert('Restore Error', e?.message ?? 'Invalid backup file.');
     } finally {
+      setBackupProgressMode(null);
       setBusy(false);
       setProgressText('');
     }
@@ -386,6 +418,15 @@ export function SettingsScreen() {
 
         <TouchableOpacity
           disabled={busy}
+          onPress={handleExportJsonBackup}
+          style={[styles.outlineBtn, { borderColor: theme.primary, marginTop: 10 }]}
+        >
+          <Ionicons name="code-download-outline" size={18} color={theme.primary} />
+          <Text style={{ color: theme.primary, fontWeight: '700' }}>Export Database Only (.json)</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          disabled={busy}
           onPress={handleRestoreBackup}
           style={[styles.outlineBtn, { borderColor: theme.primary, marginTop: 10 }]}
         >
@@ -399,7 +440,7 @@ export function SettingsScreen() {
           style={[styles.outlineBtn, { borderColor: theme.primary, marginTop: 10 }]}
         >
           <Ionicons name="document-text-outline" size={18} color={theme.primary} />
-          <Text style={{ color: theme.primary, fontWeight: '700' }}>Import PostgreSQL .sql Dump (Drive / Phone)</Text>
+          <Text style={{ color: theme.primary, fontWeight: '700' }}>Import PostgreSQL (.sql)</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -415,12 +456,19 @@ export function SettingsScreen() {
       <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
         <Text style={[styles.section, { color: theme.text }]}>Database Configuration</Text>
         <Text style={[styles.sub, { color: theme.textMuted }]}>
+          App Version: v{appConfig.expo.version}
+        </Text>
+        <Text style={[styles.sub, { color: theme.textMuted, marginTop: 4 }]}>
           Build Seed Mode: {DB_CONFIG.seedMode.toUpperCase()}
         </Text>
         <Text style={[styles.sub, { color: theme.textMuted, marginTop: 4 }]}>
           Schema Version: v{DB_CONFIG.currentSchemaVersion}
         </Text>
       </View>
+
+      <Text style={{ color: theme.textMuted, fontSize: 12, textAlign: 'center', marginTop: 4, marginBottom: 8 }}>
+        My Library v{appConfig.expo.version} • Made by Souvik
+      </Text>
 
       {/* SQL Import Modal (Drive File Picker or Drive Link) */}
       <Modal visible={sqlModalOpen} transparent animationType="fade">
@@ -497,6 +545,51 @@ export function SettingsScreen() {
                 <Text style={styles.btnText}>Start Import</Text>
               </TouchableOpacity>
             </View>
+          </View>
+        </View>
+      </Modal>
+      {/* Backup / Restore Progress Modal */}
+      <Modal visible={backupProgressMode !== null} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: theme.card, alignItems: 'center' }]}>
+            <ActivityIndicator size="large" color={theme.primary} style={{ marginBottom: 12 }} />
+            <Text style={[styles.section, { color: theme.text, marginBottom: 6 }]}>
+              {backupProgressMode === 'export' ? 'Creating Backup...' : 'Restoring Backup...'}
+            </Text>
+            <Text style={{ color: theme.textMuted, fontSize: 13, textAlign: 'center', marginBottom: 12 }}>
+              {progressText || 'Please wait...'}
+            </Text>
+            {(() => {
+              const m = progressText.match(/\((\d+)\/(\d+)\)/);
+              if (!m) return null;
+              const done = Number(m[1]);
+              const total = Math.max(1, Number(m[2]));
+              const pct = Math.min(100, Math.round((done / total) * 100));
+              return (
+                <View style={{ width: '100%' }}>
+                  <View
+                    style={{
+                      height: 8,
+                      borderRadius: 4,
+                      backgroundColor: theme.cardAlt,
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: `${pct}%`,
+                        height: '100%',
+                        borderRadius: 4,
+                        backgroundColor: theme.primary,
+                      }}
+                    />
+                  </View>
+                  <Text style={{ color: theme.primary, fontSize: 11, fontWeight: '700', textAlign: 'right', marginTop: 4 }}>
+                    {pct}%
+                  </Text>
+                </View>
+              );
+            })()}
           </View>
         </View>
       </Modal>

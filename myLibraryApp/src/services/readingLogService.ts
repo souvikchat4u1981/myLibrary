@@ -15,7 +15,7 @@ export async function getReadingLogs(monthPrefix?: string): Promise<ReadingLogEn
   const db = await getDatabase();
   const rows = monthPrefix
     ? await db.getAllAsync<ReadingLogEntry>(
-        `SELECT rl.*, b.book_name, b.author, b.image, b.rating
+        `SELECT rl.*, b.book_name, b.author, b.publication, b.total_pages, b.image, b.rating
          FROM reading_log rl
          LEFT JOIN books b ON b.book_id = rl.book_id
          WHERE rl.reading_date LIKE ?
@@ -23,7 +23,7 @@ export async function getReadingLogs(monthPrefix?: string): Promise<ReadingLogEn
         [`${monthPrefix}%`]
       )
     : await db.getAllAsync<ReadingLogEntry>(
-        `SELECT rl.*, b.book_name, b.author, b.image, b.rating
+        `SELECT rl.*, b.book_name, b.author, b.publication, b.total_pages, b.image, b.rating
          FROM reading_log rl
          LEFT JOIN books b ON b.book_id = rl.book_id
          ORDER BY rl.reading_date DESC, rl.reading_id DESC
@@ -337,6 +337,18 @@ export async function deleteBookNote(noteId: number): Promise<void> {
   await db.runAsync('DELETE FROM book_notes WHERE note_id = ?', [noteId]);
 }
 
+export async function updateBookPublisherAndPages(
+  bookId: number,
+  publication: string,
+  totalPages: number
+): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `UPDATE books SET publication = ?, total_pages = ?, updated_at = datetime('now') WHERE book_id = ?`,
+    [publication.trim(), totalPages, bookId]
+  );
+}
+
 export async function updateBookProgressAndRating(
   bookId: number,
   currentPage: number,
@@ -357,4 +369,220 @@ export async function updateBookProgressAndRating(
       [currentPage, totalPages, rating, review, bookId]
     );
   }
+}
+
+export interface StatBookDetail {
+  book_id: number;
+  book_name: string;
+  author?: string;
+  reading_date: string;
+  status: string;
+  pages_read: number;
+  total_pages?: number;
+}
+
+export interface StatSlice {
+  label: string;
+  value: number;
+  book_id?: number;
+  books?: StatBookDetail[];
+}
+
+export interface DetailedReadingStats {
+  pagesRead: number;
+  pagesDiffVsPrev: number;
+  durationSeconds: number;
+  activeDays: number;
+  totalDaysInPeriod: number;
+  dailyAverage: number;
+  byBook: StatSlice[];
+  byAuthor: StatSlice[];
+  byPublisher: StatSlice[];
+  byGenre: StatSlice[];
+  history: StatBookDetail[];
+  finishedBooks: { book_id: number; book_name: string; image: string | null }[];
+  readingBooks: { book_id: number; book_name: string; image: string | null }[];
+}
+
+function isCompletedStatus(status: string | null | undefined): boolean {
+  const s = (status ?? '').toLowerCase();
+  return s.includes('complet') || s.includes('finish');
+}
+
+function computeEffectivePagesByBook(
+  rows: { book_id: number; pages_read: number; status: string; total_pages: number }[]
+): Map<number, number> {
+  const map = new Map<number, { logged: number; completed: boolean; total: number }>();
+  for (const r of rows) {
+    const cur = map.get(r.book_id) ?? { logged: 0, completed: false, total: r.total_pages || 0 };
+    cur.logged += r.pages_read || 0;
+    if (isCompletedStatus(r.status)) cur.completed = true;
+    if (r.total_pages > cur.total) cur.total = r.total_pages;
+    map.set(r.book_id, cur);
+  }
+  const result = new Map<number, number>();
+  for (const [bookId, info] of map.entries()) {
+    result.set(bookId, info.logged > 0 ? info.logged : info.completed && info.total > 0 ? info.total : 0);
+  }
+  return result;
+}
+
+export async function getDetailedReadingStats(
+  periodPrefix: string,
+  prevPeriodPrefix: string,
+  totalDaysInPeriod: number
+): Promise<DetailedReadingStats> {
+  const db = await getDatabase();
+  const likeCur = `${periodPrefix}%`;
+  const likePrev = `${prevPeriodPrefix}%`;
+
+  type LogRow = {
+    reading_id: number;
+    book_id: number;
+    reading_date: string;
+    status: string;
+    pages_read: number;
+    duration_seconds: number;
+    book_name: string;
+    author: string | null;
+    publication: string | null;
+    genere: string | null;
+    total_pages: number;
+    image: string | null;
+  };
+
+  const curRows = await db.getAllAsync<LogRow>(
+    `SELECT rl.reading_id, rl.book_id, rl.reading_date, rl.status, rl.pages_read, rl.duration_seconds,
+            b.book_name, b.author, b.publication, b.genere, COALESCE(b.total_pages, 0) as total_pages, b.image
+     FROM reading_log rl
+     JOIN books b ON b.book_id = rl.book_id
+     WHERE rl.reading_date LIKE ?
+     ORDER BY rl.reading_date DESC, rl.reading_id DESC`,
+    [likeCur]
+  );
+
+  const prevRows = await db.getAllAsync<{
+    book_id: number;
+    pages_read: number;
+    status: string;
+    total_pages: number;
+  }>(
+    `SELECT rl.book_id, rl.pages_read, rl.status, COALESCE(b.total_pages, 0) as total_pages
+     FROM reading_log rl
+     JOIN books b ON b.book_id = rl.book_id
+     WHERE rl.reading_date LIKE ?`,
+    [likePrev]
+  );
+
+  const curBookPages = computeEffectivePagesByBook(curRows);
+  const prevBookPages = computeEffectivePagesByBook(prevRows);
+
+  let pagesRead = 0;
+  for (const p of curBookPages.values()) pagesRead += p;
+
+  let prevPages = 0;
+  for (const p of prevBookPages.values()) prevPages += p;
+
+  let durationSeconds = 0;
+  const activeDateSet = new Set<string>();
+  const history: StatBookDetail[] = [];
+
+  const bookMeta = new Map<number, LogRow>();
+  const bookDetailsMap = new Map<number, StatBookDetail[]>();
+  const authorGroups = new Map<string, { bookIds: Set<number>; details: StatBookDetail[] }>();
+  const pubGroups = new Map<string, { bookIds: Set<number>; details: StatBookDetail[] }>();
+  const genreGroups = new Map<string, { bookIds: Set<number>; details: StatBookDetail[] }>();
+
+  const finishedMap = new Map<number, { book_id: number; book_name: string; image: string | null }>();
+  const readingMap = new Map<number, { book_id: number; book_name: string; image: string | null }>();
+
+  for (const r of curRows) {
+    durationSeconds += r.duration_seconds || 0;
+    const dateKey = (r.reading_date || '').slice(0, 10);
+    if (dateKey) activeDateSet.add(dateKey);
+    if (!bookMeta.has(r.book_id)) bookMeta.set(r.book_id, r);
+
+    const rowPages =
+      r.pages_read > 0
+        ? r.pages_read
+        : isCompletedStatus(r.status) && r.total_pages > 0
+          ? r.total_pages
+          : 0;
+
+    const detail: StatBookDetail = {
+      book_id: r.book_id,
+      book_name: r.book_name,
+      author: r.author?.trim() || undefined,
+      reading_date: dateKey || r.reading_date,
+      status: r.status,
+      pages_read: rowPages,
+      total_pages: r.total_pages || undefined,
+    };
+    history.push(detail);
+
+    const bList = bookDetailsMap.get(r.book_id) ?? [];
+    bList.push(detail);
+    bookDetailsMap.set(r.book_id, bList);
+
+    const addToGroup = (
+      map: Map<string, { bookIds: Set<number>; details: StatBookDetail[] }>,
+      key: string
+    ) => {
+      const g = map.get(key) ?? { bookIds: new Set<number>(), details: [] };
+      g.bookIds.add(r.book_id);
+      g.details.push(detail);
+      map.set(key, g);
+    };
+
+    addToGroup(authorGroups, r.author?.trim() || 'Unknown Author');
+    addToGroup(pubGroups, r.publication?.trim() || 'Unknown Publisher');
+    addToGroup(genreGroups, r.genere?.trim() || 'Uncategorized');
+
+    const stLower = (r.status ?? '').toLowerCase();
+    if (isCompletedStatus(r.status) && !finishedMap.has(r.book_id)) {
+      finishedMap.set(r.book_id, { book_id: r.book_id, book_name: r.book_name, image: r.image });
+    } else if (stLower.includes('read') && !stLower.includes('unread') && !readingMap.has(r.book_id)) {
+      readingMap.set(r.book_id, { book_id: r.book_id, book_name: r.book_name, image: r.image });
+    }
+  }
+
+  const byBook: StatSlice[] = Array.from(curBookPages.entries())
+    .filter(([, pages]) => pages > 0)
+    .map(([bookId, pages]) => ({
+      book_id: bookId,
+      label: bookMeta.get(bookId)?.book_name ?? `Book #${bookId}`,
+      value: pages,
+      books: bookDetailsMap.get(bookId) ?? [],
+    }))
+    .sort((a, b) => b.value - a.value);
+
+  const toSlices = (
+    map: Map<string, { bookIds: Set<number>; details: StatBookDetail[] }>
+  ): StatSlice[] =>
+    Array.from(map.entries())
+      .map(([label, g]) => ({
+        label,
+        value: g.bookIds.size,
+        books: g.details,
+      }))
+      .sort((a, b) => b.value - a.value);
+
+  const dailyAverage =
+    totalDaysInPeriod > 0 ? Math.round((pagesRead / totalDaysInPeriod) * 10) / 10 : 0;
+
+  return {
+    pagesRead,
+    pagesDiffVsPrev: pagesRead - prevPages,
+    durationSeconds,
+    activeDays: activeDateSet.size,
+    totalDaysInPeriod,
+    dailyAverage,
+    byBook,
+    byAuthor: toSlices(authorGroups),
+    byPublisher: toSlices(pubGroups),
+    byGenre: toSlices(genreGroups),
+    history,
+    finishedBooks: Array.from(finishedMap.values()),
+    readingBooks: Array.from(readingMap.values()),
+  };
 }

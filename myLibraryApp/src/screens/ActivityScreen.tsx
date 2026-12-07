@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FireworksOverlay } from '../components/FireworksOverlay';
+import { PIE_PALETTE, PieStatCard } from '../components/PieStatCard';
 import { StarRatingDisplay, StarRatingInput } from '../components/StarRatingInput';
 import { useTheme } from '../context/ThemeContext';
 import { searchBooks } from '../services/bookService';
@@ -24,14 +25,19 @@ import {
   addReadingLog,
   deleteBookNote,
   deleteReadingLog,
+  DetailedReadingStats,
   getBookCompletedInfo,
   getBookNotes,
+  getDetailedReadingStats,
   getRandomBookNote,
   getReadingLogs,
   getReadingStats,
   ReadingStats,
   setDailyPagesGoal,
   setYearlyReadingGoal,
+  StatBookDetail,
+  StatSlice,
+  updateBookPublisherAndPages,
   updateReadingLog,
 } from '../services/readingLogService';
 import { exportReportAsPdf } from '../services/reportService';
@@ -39,7 +45,7 @@ import type { Book, BookNote, BorrowRecord, ReadingLogEntry } from '../types/lib
 import { QuoteCardTheme, scanTextFromBookPage, shareAestheticQuoteCard } from '../utils/quoteAndOcr';
 import { getBookCoverUri } from '../utils/mediaPaths';
 
-type ActivityTab = 'calendar' | 'timer' | 'notes' | 'borrows';
+type ActivityTab = 'calendar' | 'stats' | 'timer' | 'notes' | 'borrows';
 
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
@@ -68,7 +74,16 @@ function formatDuration(totalSec: number): string {
 export function ActivityScreen() {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation<any>();
   const [tab, setTab] = useState<ActivityTab>('calendar');
+  const [statsScope, setStatsScope] = useState<'month' | 'year'>('month');
+  const [detailedStats, setDetailedStats] = useState<DetailedReadingStats | null>(null);
+  const [statDetailModal, setStatDetailModal] = useState<{
+    title: string;
+    items: StatSlice[];
+    unit?: 'pages' | 'books';
+    history?: StatBookDetail[];
+  } | null>(null);
 
   // Calendar & Logs state
   const [monthCursor, setMonthCursor] = useState(() => {
@@ -110,7 +125,10 @@ export function ActivityScreen() {
   const [logModalOpen, setLogModalOpen] = useState(false);
   const [editingLogId, setEditingLogId] = useState<number | null>(null);
   const [logBook, setLogBook] = useState<Book | null>(null);
+  const [logBookId, setLogBookId] = useState<number | null>(null);
   const [logBookName, setLogBookName] = useState('');
+  const [logPublisher, setLogPublisher] = useState('');
+  const [logTotalPages, setLogTotalPages] = useState('');
   const [logDate, setLogDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [logStatus, setLogStatus] = useState<'Reading' | 'Completed' | 'On Hold' | 'Gave Up'>('Reading');
   const [pagesRead, setPagesRead] = useState('');
@@ -136,13 +154,24 @@ export function ActivityScreen() {
   const yearPrefix = String(monthCursor.getFullYear());
 
   const loadAll = useCallback(async () => {
-    const [mLogs, yLogs, st, rnd, allNotes, br] = await Promise.all([
+    const prevDate = new Date(monthCursor.getFullYear(), monthCursor.getMonth() - 1, 1);
+    const prevMonthPrefix = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+    const prevYearPrefix = String(monthCursor.getFullYear() - 1);
+    const daysInCurMonth = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 0).getDate();
+    const daysInCurYear = monthCursor.getFullYear() % 4 === 0 ? 366 : 365;
+
+    const [mLogs, yLogs, st, rnd, allNotes, br, det] = await Promise.all([
       getReadingLogs(monthPrefix),
       getReadingLogs(yearPrefix),
       getReadingStats(),
       getRandomBookNote(),
       getBookNotes(),
       getBorrows(false),
+      getDetailedReadingStats(
+        statsScope === 'month' ? monthPrefix : yearPrefix,
+        statsScope === 'month' ? prevMonthPrefix : prevYearPrefix,
+        statsScope === 'month' ? daysInCurMonth : daysInCurYear
+      ),
     ]);
     setLogs(mLogs);
     setYearLogs(yLogs);
@@ -150,7 +179,8 @@ export function ActivityScreen() {
     setRandomNote(rnd);
     setNotes(allNotes);
     setBorrows(br);
-  }, [monthPrefix, yearPrefix]);
+    setDetailedStats(det);
+  }, [monthPrefix, yearPrefix, monthCursor, statsScope]);
 
   useFocusEffect(
     useCallback(() => {
@@ -188,7 +218,10 @@ export function ActivityScreen() {
       setPrevReadInfo(info.count > 0 ? info : null);
       setEditingLogId(null);
       setLogBook(book);
+      setLogBookId(book.book_id);
       setLogBookName(book.book_name);
+      setLogPublisher(book.publication?.trim() ?? '');
+      setLogTotalPages(book.total_pages && book.total_pages > 0 ? String(book.total_pages) : '');
       setLogDate(selectedDate);
       setLogStatus('Reading');
       setPagesRead('');
@@ -254,7 +287,10 @@ export function ActivityScreen() {
     setPrevReadInfo(null);
     setEditingLogId(entry.reading_id);
     setLogBook(null);
+    setLogBookId(entry.book_id);
     setLogBookName(entry.book_name || `Book #${entry.book_id}`);
+    setLogPublisher(entry.publication?.trim() ?? '');
+    setLogTotalPages(entry.total_pages && entry.total_pages > 0 ? String(entry.total_pages) : '');
     setLogDate((entry.reading_date || new Date().toISOString()).slice(0, 10));
     const st = entry.status?.toLowerCase() ?? '';
     setLogStatus(
@@ -278,11 +314,28 @@ export function ActivityScreen() {
       Alert.alert('Invalid Date', 'Use YYYY-MM-DD format (e.g. 2026-12-06).');
       return;
     }
+    const cleanPublisher = logPublisher.trim();
+    if (!cleanPublisher) {
+      Alert.alert('Publisher Required', 'Please enter the publisher name for this book.');
+      return;
+    }
+    const totalPg = parseInt(logTotalPages, 10) || 0;
+    if (totalPg <= 0) {
+      Alert.alert('Page Number Required', 'Please enter the total page count of this book.');
+      return;
+    }
+    if (logBookId) {
+      await updateBookPublisherAndPages(logBookId, cleanPublisher, totalPg);
+    }
+    const parsedPagesRead = parseInt(pagesRead, 10) || 0;
+    const effectivePagesRead =
+      parsedPagesRead > 0 ? parsedPagesRead : logStatus === 'Completed' ? totalPg : 0;
+
     if (editingLogId) {
       await updateReadingLog(editingLogId, {
         reading_date: cleanDate,
         status: logStatus,
-        pages_read: parseInt(pagesRead, 10) || 0,
+        pages_read: effectivePagesRead,
         notes: logNotes.trim() || null,
         rating: logRating,
       });
@@ -291,7 +344,7 @@ export function ActivityScreen() {
         book_id: logBook.book_id,
         reading_date: cleanDate,
         status: logStatus,
-        pages_read: parseInt(pagesRead, 10) || 0,
+        pages_read: effectivePagesRead,
         notes: logNotes.trim() || undefined,
         rating: logRating,
       });
@@ -442,6 +495,7 @@ export function ActivityScreen() {
       >
         {[
           { key: 'calendar', label: 'Calendar' },
+          { key: 'stats', label: 'Stats' },
           { key: 'timer', label: 'Timer' },
           { key: 'notes', label: 'Quotes' },
           { key: 'borrows', label: 'Borrows' },
@@ -802,6 +856,214 @@ export function ActivityScreen() {
         </ScrollView>
       ) : null}
 
+      {tab === 'stats' && detailedStats ? (
+        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 90 }}>
+          {/* Period Switcher */}
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <TouchableOpacity
+                onPress={() =>
+                  setMonthCursor(
+                    statsScope === 'month'
+                      ? new Date(year, month - 1, 1)
+                      : new Date(year - 1, month, 1)
+                  )
+                }
+                style={{ padding: 6 }}
+              >
+                <Ionicons name="chevron-back" size={20} color={theme.text} />
+              </TouchableOpacity>
+              <Text style={{ color: theme.text, fontWeight: '800', fontSize: 15 }}>
+                {statsScope === 'month'
+                  ? monthCursor.toLocaleString('default', { month: 'long', year: 'numeric' })
+                  : String(year)}
+              </Text>
+              <TouchableOpacity
+                onPress={() =>
+                  setMonthCursor(
+                    statsScope === 'month'
+                      ? new Date(year, month + 1, 1)
+                      : new Date(year + 1, month, 1)
+                  )
+                }
+                style={{ padding: 6 }}
+              >
+                <Ionicons name="chevron-forward" size={20} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              {(['month', 'year'] as const).map((sc) => (
+                <TouchableOpacity
+                  key={sc}
+                  onPress={() => setStatsScope(sc)}
+                  style={[
+                    styles.pill,
+                    {
+                      backgroundColor: statsScope === sc ? theme.primary : theme.card,
+                      borderWidth: 1,
+                      borderColor: statsScope === sc ? theme.primary : theme.border,
+                    },
+                  ]}
+                >
+                  <Text style={{ color: statsScope === sc ? '#FFF' : theme.text, fontSize: 11, fontWeight: '700' }}>
+                    {sc === 'month' ? 'Month' : 'Year'}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          {/* How much you read */}
+          <Text style={[styles.statSectionTitle, { color: theme.textMuted }]}>How much you read (tap for history)</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 16 }}>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() =>
+                setStatDetailModal({
+                  title: 'Reading History',
+                  items: [],
+                  history: detailedStats.history,
+                })
+              }
+              style={[styles.statMetricCard, { backgroundColor: theme.card, borderColor: theme.border }]}
+            >
+              <Text style={{ color: theme.textMuted, fontSize: 12 }}>Pages read</Text>
+              <Text style={{ color: theme.primary, fontSize: 22, fontWeight: '800', marginTop: 4 }}>
+                {detailedStats.pagesRead} pages
+              </Text>
+              <Text style={{ color: detailedStats.pagesDiffVsPrev >= 0 ? theme.success : theme.warning, fontSize: 11, fontWeight: '600', marginTop: 4 }}>
+                {detailedStats.pagesDiffVsPrev >= 0 ? '▲' : '▼'} {Math.abs(detailedStats.pagesDiffVsPrev)} pages vs last {statsScope}
+              </Text>
+            </TouchableOpacity>
+
+            <View style={[styles.statMetricCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+              <Text style={{ color: theme.textMuted, fontSize: 12 }}>Reading time</Text>
+              <Text style={{ color: theme.primary, fontSize: 22, fontWeight: '800', marginTop: 4 }}>
+                {detailedStats.durationSeconds >= 3600
+                  ? `${Math.floor(detailedStats.durationSeconds / 3600)}h ${Math.round((detailedStats.durationSeconds % 3600) / 60)}m`
+                  : detailedStats.durationSeconds >= 60
+                    ? `${Math.round(detailedStats.durationSeconds / 60)}m`
+                    : `${detailedStats.durationSeconds}s`}
+              </Text>
+              <Text style={{ color: theme.textMuted, fontSize: 11, marginTop: 4 }}>Timer sessions</Text>
+            </View>
+
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() =>
+                setStatDetailModal({
+                  title: 'Reading History',
+                  items: [],
+                  history: detailedStats.history,
+                })
+              }
+              style={[styles.statMetricCard, { backgroundColor: theme.card, borderColor: theme.border }]}
+            >
+              <Text style={{ color: theme.textMuted, fontSize: 12 }}>Reading days</Text>
+              <Text style={{ color: theme.primary, fontSize: 20, fontWeight: '800', marginTop: 4 }}>
+                {detailedStats.activeDays} / {detailedStats.totalDaysInPeriod} days
+              </Text>
+            </TouchableOpacity>
+
+            <View style={[styles.statMetricCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+              <Text style={{ color: theme.textMuted, fontSize: 12 }}>Daily average</Text>
+              <Text style={{ color: theme.primary, fontSize: 20, fontWeight: '800', marginTop: 4 }}>
+                {detailedStats.dailyAverage} pages
+              </Text>
+            </View>
+          </View>
+
+          {/* What you read (Pie Charts) */}
+          <Text style={[styles.statSectionTitle, { color: theme.textMuted }]}>What you read (tap for details)</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 18 }}>
+            <PieStatCard
+              title="Pages read"
+              data={detailedStats.byBook}
+              onPress={() => setStatDetailModal({ title: 'Pages read by Book', items: detailedStats.byBook, unit: 'pages' })}
+            />
+            <PieStatCard
+              title="Statistics by author"
+              data={detailedStats.byAuthor}
+              onPress={() => setStatDetailModal({ title: 'Books by Author', items: detailedStats.byAuthor, unit: 'books' })}
+            />
+            <PieStatCard
+              title="Statistics by publisher"
+              data={detailedStats.byPublisher}
+              onPress={() => setStatDetailModal({ title: 'Books by Publisher', items: detailedStats.byPublisher, unit: 'books' })}
+            />
+            <PieStatCard
+              title="Statistics by genre"
+              data={detailedStats.byGenre}
+              onPress={() => setStatDetailModal({ title: 'Books by Genre', items: detailedStats.byGenre, unit: 'books' })}
+            />
+          </ScrollView>
+
+          {/* Books read */}
+          <Text style={[styles.statSectionTitle, { color: theme.textMuted }]}>Books read</Text>
+          {detailedStats.finishedBooks.length > 0 ? (
+            <View style={{ marginBottom: 14 }}>
+              <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13, marginBottom: 8 }}>
+                Finished ({detailedStats.finishedBooks.length})
+              </Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {detailedStats.finishedBooks.map((b) => {
+                  const uri = b.image ? getBookCoverUri(b.image) : null;
+                  return (
+                    <TouchableOpacity
+                      key={`fin-${b.book_id}`}
+                      onPress={() => navigation.navigate('BookDetail', { bookId: b.book_id })}
+                      style={{ width: 82, marginRight: 10 }}
+                    >
+                      {uri ? (
+                        <Image source={{ uri }} style={[styles.statBookCover, { backgroundColor: theme.cardAlt }]} />
+                      ) : (
+                        <View style={[styles.statBookCover, { backgroundColor: theme.primaryLight, alignItems: 'center', justifyContent: 'center' }]}>
+                          <Ionicons name="book" size={26} color={theme.primary} />
+                        </View>
+                      )}
+                      <Text style={{ color: theme.text, fontSize: 11, fontWeight: '600', marginTop: 4 }} numberOfLines={2}>
+                        {b.book_name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : null}
+
+          {detailedStats.readingBooks.length > 0 ? (
+            <View>
+              <Text style={{ color: theme.text, fontWeight: '700', fontSize: 13, marginBottom: 8 }}>
+                Reading ({detailedStats.readingBooks.length})
+              </Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {detailedStats.readingBooks.map((b) => {
+                  const uri = b.image ? getBookCoverUri(b.image) : null;
+                  return (
+                    <TouchableOpacity
+                      key={`read-${b.book_id}`}
+                      onPress={() => navigation.navigate('BookDetail', { bookId: b.book_id })}
+                      style={{ width: 82, marginRight: 10 }}
+                    >
+                      {uri ? (
+                        <Image source={{ uri }} style={[styles.statBookCover, { backgroundColor: theme.cardAlt }]} />
+                      ) : (
+                        <View style={[styles.statBookCover, { backgroundColor: theme.primaryLight, alignItems: 'center', justifyContent: 'center' }]}>
+                          <Ionicons name="book-outline" size={26} color={theme.primary} />
+                        </View>
+                      )}
+                      <Text style={{ color: theme.text, fontSize: 11, fontWeight: '600', marginTop: 4 }} numberOfLines={2}>
+                        {b.book_name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : null}
+        </ScrollView>
+      ) : null}
+
       {tab === 'timer' ? (
         <ScrollView contentContainerStyle={{ padding: 18 }}>
           <View style={[styles.timerCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
@@ -1074,7 +1336,12 @@ export function ActivityScreen() {
                 return (
                   <TouchableOpacity
                     key={st}
-                    onPress={() => setLogStatus(st)}
+                    onPress={() => {
+                      setLogStatus(st);
+                      if (st === 'Completed' && !pagesRead.trim() && logTotalPages.trim()) {
+                        setPagesRead(logTotalPages.trim());
+                      }
+                    }}
                     style={{
                       paddingHorizontal: 12,
                       paddingVertical: 8,
@@ -1088,6 +1355,41 @@ export function ActivityScreen() {
                   </TouchableOpacity>
                 );
               })}
+            </View>
+            <View style={{ flexDirection: 'row', gap: 10, marginBottom: 10 }}>
+              <View style={{ flex: 1.4 }}>
+                <Text style={[styles.label, { color: theme.textMuted }]}>Publisher *</Text>
+                <TextInput
+                  value={logPublisher}
+                  onChangeText={setLogPublisher}
+                  placeholder="Enter publisher"
+                  placeholderTextColor={theme.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      color: theme.text,
+                      borderColor: !logPublisher.trim() ? theme.warning : theme.border,
+                    },
+                  ]}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.label, { color: theme.textMuted }]}>Total Pages *</Text>
+                <TextInput
+                  value={logTotalPages}
+                  onChangeText={setLogTotalPages}
+                  keyboardType="numeric"
+                  placeholder="e.g. 240"
+                  placeholderTextColor={theme.textMuted}
+                  style={[
+                    styles.input,
+                    {
+                      color: theme.text,
+                      borderColor: (parseInt(logTotalPages, 10) || 0) <= 0 ? theme.warning : theme.border,
+                    },
+                  ]}
+                />
+              </View>
             </View>
             <Text style={[styles.label, { color: theme.textMuted }]}>Date (YYYY-MM-DD)</Text>
             <TextInput
@@ -1397,6 +1699,168 @@ export function ActivityScreen() {
           </View>
         </View>
       </Modal>
+      {/* Stat Breakdown Details Modal */}
+      <Modal visible={statDetailModal !== null} animationType="slide">
+        <View style={[styles.container, { backgroundColor: theme.bg, padding: 16, paddingTop: 16 + insets.top, paddingBottom: insets.bottom }]}>
+          <View style={styles.modalHeader}>
+            <Text style={{ fontSize: 18, fontWeight: '700', color: theme.text }}>
+              {statDetailModal?.title}
+            </Text>
+            <TouchableOpacity onPress={() => setStatDetailModal(null)}>
+              <Ionicons name="close" size={24} color={theme.text} />
+            </TouchableOpacity>
+          </View>
+          {statDetailModal?.history ? (
+            <FlatList
+              data={statDetailModal.history}
+              keyExtractor={(item, i) => `hist-${item.book_id}-${item.reading_date}-${i}`}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  onPress={() => {
+                    setStatDetailModal(null);
+                    navigation.navigate('BookDetail', { bookId: item.book_id });
+                  }}
+                  style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }}>
+                      {item.book_name}
+                    </Text>
+                    {item.author ? (
+                      <Text style={{ color: theme.textMuted, fontSize: 12 }}>{item.author}</Text>
+                    ) : null}
+                    <Text style={{ color: theme.primary, fontSize: 12, fontWeight: '600', marginTop: 3 }}>
+                      {item.reading_date} • {item.status}
+                      {item.pages_read > 0 ? ` • ${item.pages_read} pages` : ''}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+                </TouchableOpacity>
+              )}
+              ListEmptyComponent={
+                <Text style={{ color: theme.textMuted, textAlign: 'center', marginTop: 40 }}>
+                  No reading history for this period.
+                </Text>
+              }
+            />
+          ) : (
+            <FlatList
+              data={statDetailModal?.items ?? []}
+              keyExtractor={(item, i) => `${item.label}-${i}`}
+              renderItem={({ item, index }) => {
+                const totalVal = Math.max(
+                  1,
+                  (statDetailModal?.items ?? []).reduce((s, x) => s + x.value, 0)
+                );
+                const pct = Math.round((item.value / totalVal) * 100);
+                const sliceColor = PIE_PALETTE[index % PIE_PALETTE.length];
+                const unitLabel = statDetailModal?.unit ?? '';
+                return (
+                  <View
+                    style={[
+                      styles.card,
+                      {
+                        backgroundColor: theme.card,
+                        borderColor: theme.border,
+                        flexDirection: 'column',
+                        alignItems: 'stretch',
+                        gap: 8,
+                      },
+                    ]}
+                  >
+                    <TouchableOpacity
+                      disabled={!item.book_id}
+                      onPress={() => {
+                        if (item.book_id) {
+                          setStatDetailModal(null);
+                          navigation.navigate('BookDetail', { bookId: item.book_id });
+                        }
+                      }}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}
+                    >
+                      <View
+                        style={{
+                          width: 6,
+                          height: 30,
+                          borderRadius: 3,
+                          backgroundColor: sliceColor,
+                        }}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }}>
+                          {item.label}
+                        </Text>
+                        <Text style={{ color: theme.textMuted, fontSize: 12 }}>
+                          {item.value} {unitLabel} ({pct}%)
+                        </Text>
+                      </View>
+                      {item.book_id ? (
+                        <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+                      ) : null}
+                    </TouchableOpacity>
+
+                    {/* Proportional Bar */}
+                    <View
+                      style={{
+                        height: 6,
+                        borderRadius: 3,
+                        backgroundColor: theme.cardAlt,
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: `${Math.max(4, pct)}%`,
+                          height: '100%',
+                          borderRadius: 3,
+                          backgroundColor: sliceColor,
+                        }}
+                      />
+                    </View>
+
+                    {/* Books & Dates Breakdown */}
+                    {item.books && item.books.length > 0 ? (
+                      <View style={{ paddingTop: 4, borderTopWidth: 1, borderTopColor: theme.border, gap: 6 }}>
+                        {item.books.map((bk, bIdx) => (
+                          <TouchableOpacity
+                            key={`${bk.book_id}-${bk.reading_date}-${bIdx}`}
+                            onPress={() => {
+                              setStatDetailModal(null);
+                              navigation.navigate('BookDetail', { bookId: bk.book_id });
+                            }}
+                            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 2 }}
+                          >
+                            <View style={{ flex: 1, paddingRight: 8 }}>
+                              {!item.book_id ? (
+                                <Text style={{ color: theme.text, fontSize: 13, fontWeight: '600' }} numberOfLines={1}>
+                                  {bk.book_name}
+                                </Text>
+                              ) : null}
+                              <Text style={{ color: theme.textMuted, fontSize: 12 }}>
+                                {bk.reading_date} • {bk.status}
+                                {bk.pages_read > 0 ? ` • ${bk.pages_read}p` : ''}
+                              </Text>
+                            </View>
+                            {!item.book_id ? (
+                              <Ionicons name="chevron-forward" size={15} color={theme.textMuted} />
+                            ) : null}
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              }}
+              ListEmptyComponent={
+                <Text style={{ color: theme.textMuted, textAlign: 'center', marginTop: 40 }}>
+                  No data for this period.
+                </Text>
+              }
+            />
+          )}
+        </View>
+      </Modal>
+
       <FireworksOverlay visible={showFireworks} onFinish={() => setShowFireworks(false)} />
     </View>
   );
@@ -1423,6 +1887,9 @@ const styles = StyleSheet.create({
   },
   heroTitle: { color: '#FFFFFF', fontSize: 24, fontWeight: '800' },
   heroSub: { color: 'rgba(255,255,255,0.82)', fontSize: 12, marginTop: 2 },
+  statSectionTitle: { fontSize: 13, fontWeight: '700', marginBottom: 8 },
+  statMetricCard: { width: '48.5%', borderWidth: 1, borderRadius: 14, padding: 14 },
+  statBookCover: { width: 82, height: 116, borderRadius: 8 },
   memoTile: {
     flex: 1,
     borderWidth: 1,

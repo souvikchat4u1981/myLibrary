@@ -10,6 +10,7 @@ export interface OnlineBookResult {
   format?: string;
   price?: number;
   isbn?: string;
+  totalPages?: number;
   description?: string;
   image?: string;
   detailsURL?: string;
@@ -20,9 +21,11 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 function stripTags(html: string): string {
   return html
     .replace(/<[^>]+>/g, ' ')
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/&amp;/g, '&')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+    .replace(/&#39;|&apos;/g, "'")
     .replace(/&nbsp;/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -124,7 +127,8 @@ export async function fetchOnlineBookDetails(item: OnlineBookResult): Promise<On
     if (item.source === 'ReadBengaliBooks') {
       const bengali = html.match(/class="[^"]*au-style[^"]*"[^>]*>([\s\S]*?)<\/[^>]+>/i);
       const eng = html.match(/class="[^"]*\bbase\b[^"]*"[^>]*>([\s\S]*?)<\/[^>]+>/i);
-      const priceMatch = html.match(/class="[^"]*\bprice\b[^"]*"[^>]*>([\s\S]*?)<\/[^>]+>/i);
+      const priceAttr = html.match(/data-price-amount="([0-9.]+)"/i);
+      const priceMatch = html.match(/class="[^"]*\bprice\b[^"]*"[^>]*>([\s\S]*?)<\/span>/i);
       const descMatch = html.match(/class="[^"]*product attribute description[^"]*"[\s\S]*?<div[^>]*>([\s\S]*?)<\/div>/i);
       const imgMatch = html.match(/class="[^"]*gallery-placeholder__image[^"]*"[^>]*src="([^"]+)"/i);
 
@@ -133,9 +137,11 @@ export async function fetchOnlineBookDetails(item: OnlineBookResult): Promise<On
         return m ? stripTags(m[1]) : undefined;
       };
 
-      const priceNum = priceMatch
-        ? parseFloat(stripTags(priceMatch[1]).replace(/[^0-9.]/g, ''))
-        : undefined;
+      const priceNum = priceAttr
+        ? parseFloat(priceAttr[1])
+        : priceMatch
+          ? parseFloat(stripTags(priceMatch[1]).replace(/[^0-9.]/g, ''))
+          : undefined;
       const sku = tdVal('SKU')?.replace(/[^0-9]/g, '');
 
       return {
@@ -158,16 +164,24 @@ export async function fetchOnlineBookDetails(item: OnlineBookResult): Promise<On
       let author = item.author;
       let bookNameInEnglish = item.bookNameInEnglish;
       if (titleMatch) {
-        const parts = stripTags(titleMatch[1]).split('||').map((p) => p.trim());
-        if (parts.length >= 4) {
+        const parts = stripTags(titleMatch[1]).split('||').map((p) => p.trim()).filter(Boolean);
+        if (parts.length >= 3) {
           bookNameInEnglish = parts[0];
           author = parts[1];
           bookName = parts[2];
+        } else if (parts.length === 2) {
+          bookName = parts[0];
+          author = parts[1];
+        } else if (parts.length === 1) {
+          bookName = parts[0];
         }
       }
 
       const imgMatch = html.match(/woocommerce-product-gallery__wrapper[\s\S]*?<img[^>]*class="[^"]*wp-post-image[^"]*"[^>]*src="([^"]+)"/i);
-      const priceMatch = html.match(/<p[^>]*class="[^"]*\bprice\b[^"]*"[\s\S]*?<ins[\s\S]*?woocommerce-Price-amount[^>]*>([\s\S]*?)<\/span>/i);
+      const priceBlockMatch = html.match(/<p[^>]*class="[^"]*\bprice\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i);
+      const insMatch = priceBlockMatch?.[1].match(/<ins[^>]*>([\s\S]*?)<\/ins>/i);
+      const bdiMatch = (insMatch?.[1] ?? priceBlockMatch?.[1] ?? '').match(/<bdi[^>]*>([\s\S]*?)<\/bdi>/i);
+      const priceRawText = bdiMatch ? stripTags(bdiMatch[1]) : '';
       const descMatch = html.match(/woocommerce-Tabs-panel--description[^>]*>([\s\S]*?)<\/div>/i);
 
       const attrVal = (label: string) => {
@@ -180,9 +194,12 @@ export async function fetchOnlineBookDetails(item: OnlineBookResult): Promise<On
         return m ? stripTags(m[1]) : undefined;
       };
 
-      const priceNum = priceMatch
-        ? parseFloat(stripTags(priceMatch[1]).replace(/[^0-9.]/g, ''))
+      const priceNum = priceRawText
+        ? parseFloat(priceRawText.replace(/[^0-9.]/g, ''))
         : undefined;
+
+      const pagesStr = attrVal('Pages') || attrVal('Total Pages') || attrVal('Page');
+      const pagesNum = pagesStr ? parseInt(pagesStr.replace(/[^0-9]/g, ''), 10) : undefined;
 
       return {
         ...item,
@@ -196,6 +213,8 @@ export async function fetchOnlineBookDetails(item: OnlineBookResult): Promise<On
         publication: attrVal('Publisher') || item.publication,
         format: attrVal('Binding') || item.format,
         language: attrVal('Language') || item.language,
+        isbn: attrVal('ISBN')?.replace(/[^0-9Xx]/g, '') || item.isbn,
+        totalPages: pagesNum && pagesNum > 0 ? pagesNum : item.totalPages,
       };
     }
   } catch {

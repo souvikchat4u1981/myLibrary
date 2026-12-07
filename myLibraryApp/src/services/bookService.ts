@@ -361,6 +361,30 @@ export async function getDistinctFilterOptions(): Promise<{
   };
 }
 
+export async function getDistinctBookFieldOptions(): Promise<{
+  authors: string[];
+  publications: string[];
+  genres: string[];
+}> {
+  const db = await getDatabase();
+  const [authorRows, pubRows, genreRows] = await Promise.all([
+    db.getAllAsync<{ val: string }>(
+      "SELECT DISTINCT TRIM(author) as val FROM books WHERE author IS NOT NULL AND TRIM(author) != '' ORDER BY val COLLATE NOCASE ASC"
+    ),
+    db.getAllAsync<{ val: string }>(
+      "SELECT DISTINCT TRIM(publication) as val FROM books WHERE publication IS NOT NULL AND TRIM(publication) != '' ORDER BY val COLLATE NOCASE ASC"
+    ),
+    db.getAllAsync<{ val: string }>(
+      "SELECT DISTINCT TRIM(genere) as val FROM books WHERE genere IS NOT NULL AND TRIM(genere) != '' ORDER BY val COLLATE NOCASE ASC"
+    ),
+  ]);
+  return {
+    authors: authorRows.map((r) => r.val),
+    publications: pubRows.map((r) => r.val),
+    genres: genreRows.map((r) => r.val),
+  };
+}
+
 export async function getSearchHistory(): Promise<string[]> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<{ query: string }>(
