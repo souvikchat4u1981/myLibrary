@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Image,
   Modal,
   RefreshControl,
   ScrollView,
@@ -17,9 +18,11 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookCard } from '../components/BookCard';
 import { FloatingScrollTopButton } from '../components/FloatingScrollTopButton';
+import { ScalePressable } from '../components/ScalePressable';
 import { SkeletonLibrary } from '../components/SkeletonLoader';
 import { useTheme } from '../context/ThemeContext';
-import { ELEVATION, TOUCH } from '../theme/tokens';
+import { ELEVATION, RADIUS, TOUCH } from '../theme/tokens';
+import { getBookCoverUri } from '../utils/mediaPaths';
 import {
   addSearchHistory,
   clearSearchHistory,
@@ -40,6 +43,7 @@ export function LibraryScreen() {
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<BookFilters>({ sortBy: 'recent' });
   const [books, setBooks] = useState<Book[]>([]);
+  const [currentlyReading, setCurrentlyReading] = useState<Book[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -95,6 +99,7 @@ export function LibraryScreen() {
         setGenres(opts.genres);
         setLanguages(opts.languages);
       });
+      searchBooks({ readingStatus: 'reading' }, 8, 0).then((r) => setCurrentlyReading(r.items));
     }, [filters, query])
   );
 
@@ -388,6 +393,96 @@ export function LibraryScreen() {
             }
           }}
           onEndReachedThreshold={0.4}
+          ListHeaderComponent={
+            currentlyReading.length > 0 && !query.trim() && !filters.readingStatus && !filters.onlyWishlist ? (
+              <View style={{ marginBottom: 14 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, marginBottom: 8 }}>
+                  <Text style={{ color: theme.text, fontSize: 14, fontWeight: '800' }}>
+                    Continue Reading
+                  </Text>
+                  <Text style={{ color: theme.textMuted, fontSize: 11, fontWeight: '600' }}>
+                    {currentlyReading.length} active
+                  </Text>
+                </View>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: 14, gap: 10 }}
+                >
+                  {currentlyReading.map((rb) => {
+                    const uri = getBookCoverUri(rb.image);
+                    const totalPg = rb.total_pages ?? 0;
+                    const curPg = rb.current_page ?? 0;
+                    const pct = totalPg > 0 ? Math.min(100, Math.round((curPg / totalPg) * 100)) : 0;
+                    const canRead = Boolean(rb.digital_file_uri || rb.cloud_file_url);
+                    return (
+                      <ScalePressable
+                        key={`cr-${rb.book_id}`}
+                        haptic="light"
+                        onPress={() =>
+                          canRead
+                            ? navigation.navigate('BookReader', { bookId: rb.book_id })
+                            : navigation.navigate('BookDetail', { bookId: rb.book_id })
+                        }
+                        style={[
+                          ELEVATION.card,
+                          {
+                            width: 224,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 10,
+                            padding: 10,
+                            borderRadius: RADIUS.md,
+                            borderWidth: 1,
+                            backgroundColor: theme.card,
+                            borderColor: theme.border,
+                          },
+                        ]}
+                      >
+                        {uri ? (
+                          <Image
+                            source={{ uri }}
+                            style={{ width: 46, height: 66, borderRadius: RADIUS.xs, backgroundColor: theme.cardAlt }}
+                          />
+                        ) : (
+                          <View
+                            style={{
+                              width: 46,
+                              height: 66,
+                              borderRadius: RADIUS.xs,
+                              backgroundColor: theme.primaryLight,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <Ionicons name="book" size={20} color={theme.primary} />
+                          </View>
+                        )}
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ color: theme.text, fontSize: 13, fontWeight: '700' }} numberOfLines={2}>
+                            {rb.book_name}
+                          </Text>
+                          <Text style={{ color: theme.textMuted, fontSize: 11, marginTop: 2 }} numberOfLines={1}>
+                            {totalPg > 0 ? `${curPg}/${totalPg}p (${pct}%)` : rb.author || 'Reading'}
+                          </Text>
+                          {totalPg > 0 ? (
+                            <View style={{ height: 4, borderRadius: 2, backgroundColor: theme.cardAlt, marginTop: 6, overflow: 'hidden' }}>
+                              <View style={{ width: `${Math.max(6, pct)}%`, height: '100%', backgroundColor: theme.primary, borderRadius: 2 }} />
+                            </View>
+                          ) : null}
+                        </View>
+                        <Ionicons
+                          name={canRead ? 'play-circle' : 'chevron-forward'}
+                          size={canRead ? 24 : 16}
+                          color={canRead ? theme.primary : theme.textMuted}
+                        />
+                      </ScalePressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : undefined
+          }
           ListFooterComponent={
             loadingMore ? <ActivityIndicator color={theme.primary} style={{ margin: 16 }} /> : undefined
           }

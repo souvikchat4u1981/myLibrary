@@ -18,6 +18,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FireworksOverlay } from '../components/FireworksOverlay';
 import { PIE_PALETTE, PieStatCard } from '../components/PieStatCard';
+import { ScalePressable } from '../components/ScalePressable';
 import { StarRatingDisplay, StarRatingInput } from '../components/StarRatingInput';
 import { useTheme } from '../context/ThemeContext';
 import { TOUCH } from '../theme/tokens';
@@ -515,8 +516,9 @@ export function ActivityScreen() {
             { key: 'notes', label: 'Quotes' },
             { key: 'borrows', label: 'Borrows' },
           ].map((t) => (
-            <TouchableOpacity
+            <ScalePressable
               key={t.key}
+              haptic="light"
               onPress={() => setTab(t.key as ActivityTab)}
               style={[
                 styles.tab,
@@ -527,7 +529,7 @@ export function ActivityScreen() {
               <Text style={{ color: tab === t.key ? theme.primary : theme.textMuted, fontWeight: '700', fontSize: 13 }}>
                 {t.label}
               </Text>
-            </TouchableOpacity>
+            </ScalePressable>
           ))}
         </ScrollView>
       </View>

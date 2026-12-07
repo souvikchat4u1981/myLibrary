@@ -1,8 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
 import { ELEVATION, RADIUS, TOUCH } from '../theme/tokens';
+import { ScalePressable } from './ScalePressable';
 import type { Book, ReadingStatus } from '../types/library';
 import { getBookCoverUri } from '../utils/mediaPaths';
 
@@ -60,10 +62,11 @@ export const BookCard = React.memo(function BookCard({
 
   if (variant === 'grid') {
     return (
-      <TouchableOpacity
+      <ScalePressable
         onPress={() => onPress(book.book_id)}
-        activeOpacity={0.8}
-        style={[styles.gridCard, { backgroundColor: theme.cardAlt, borderColor: theme.border }]}
+        haptic="light"
+        scaleTo={0.97}
+        style={[styles.gridCard, ELEVATION.card, { backgroundColor: theme.cardAlt, borderColor: theme.border }]}
       >
         {coverUri && !imgFailed ? (
           <Image
@@ -107,8 +110,12 @@ export const BookCard = React.memo(function BookCard({
           </View>
         </View>
 
-        {/* Bottom text overlay on cover */}
-        <View style={styles.gridBottomOverlay}>
+        {/* Bottom text overlay on cover with smooth gradient scrim */}
+        <LinearGradient
+          colors={['transparent', 'rgba(15,23,42,0.72)', 'rgba(15,23,42,0.95)']}
+          locations={[0, 0.45, 1]}
+          style={styles.gridBottomOverlay}
+        >
           <Text style={styles.gridOverlayTitle} numberOfLines={2}>
             {book.book_name}
           </Text>
@@ -120,15 +127,16 @@ export const BookCard = React.memo(function BookCard({
               {shelfPath}
             </Text>
           ) : null}
-        </View>
-      </TouchableOpacity>
+        </LinearGradient>
+      </ScalePressable>
     );
   }
 
   return (
-    <TouchableOpacity
+    <ScalePressable
       onPress={() => onPress(book.book_id)}
-      activeOpacity={0.75}
+      haptic="light"
+      scaleTo={0.98}
       style={[styles.card, ELEVATION.card, { backgroundColor: theme.card, borderColor: theme.border }]}
     >
       <View style={styles.row}>
@@ -225,7 +233,7 @@ export const BookCard = React.memo(function BookCard({
           </TouchableOpacity>
         ) : null}
       </View>
-    </TouchableOpacity>
+    </ScalePressable>
   );
 });
 

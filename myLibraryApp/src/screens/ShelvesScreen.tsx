@@ -17,7 +17,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookCard } from '../components/BookCard';
+import { ScalePressable } from '../components/ScalePressable';
 import { useTheme } from '../context/ThemeContext';
+import { ELEVATION } from '../theme/tokens';
 import { searchBooks } from '../services/bookService';
 import { deleteShelf, getShelves, saveShelf, ShelfSortBy } from '../services/shelfService';
 import type { Book, BookShelf } from '../types/library';
@@ -307,10 +309,11 @@ export function ShelvesScreen() {
 
           if (viewMode === 'grid') {
             return (
-              <TouchableOpacity
+              <ScalePressable
                 onPress={() => openShelf(item)}
                 onLongPress={() => handleDeleteShelf(item)}
-                style={[styles.shelfGridCard, { backgroundColor: theme.card, borderColor: theme.border }]}
+                haptic="light"
+                style={[styles.shelfGridCard, ELEVATION.card, { backgroundColor: theme.card, borderColor: theme.border }]}
               >
                 {sampleCovers.length > 0 ? (
                   <View style={[styles.shelfGridImg, { backgroundColor: theme.cardAlt, justifyContent: 'center', alignItems: 'center' }]}>
@@ -349,14 +352,15 @@ export function ShelvesScreen() {
                 <Text style={[styles.shelfMeta, { color: theme.textMuted }]}>
                   {item.book_count ?? 0} books • {item.child_count ?? 0} sub
                 </Text>
-              </TouchableOpacity>
+              </ScalePressable>
             );
           }
           return (
-            <TouchableOpacity
+            <ScalePressable
               onPress={() => openShelf(item)}
               onLongPress={() => handleDeleteShelf(item)}
-              style={[styles.shelfCard, { backgroundColor: theme.card, borderColor: theme.border }]}
+              haptic="light"
+              style={[styles.shelfCard, ELEVATION.card, { backgroundColor: theme.card, borderColor: theme.border }]}
             >
               {sampleCovers.length > 0 ? (
                 <View style={styles.listStackBox}>
@@ -394,7 +398,7 @@ export function ShelvesScreen() {
                 </Text>
               </View>
               <Ionicons name="chevron-forward" size={20} color={theme.textMuted} />
-            </TouchableOpacity>
+            </ScalePressable>
           );
         }}
         ListFooterComponent={

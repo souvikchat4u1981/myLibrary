@@ -1,5 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
+import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -18,8 +20,10 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FireworksOverlay } from '../components/FireworksOverlay';
+import { ScalePressable } from '../components/ScalePressable';
 import { StarRatingInput } from '../components/StarRatingInput';
 import { useTheme } from '../context/ThemeContext';
+import { ELEVATION, RADIUS, TOUCH } from '../theme/tokens';
 import {
   attachSoftCopy,
   deleteBook,
@@ -81,6 +85,7 @@ export function BookDetailScreen() {
   const [imgFailed, setImgFailed] = useState(false);
   const [descExpanded, setDescExpanded] = useState(false);
   const [completedCount, setCompletedCount] = useState(0);
+  const [detailTab, setDetailTab] = useState<'overview' | 'softcopy' | 'notes'>('overview');
 
   useEffect(() => {
     setImgFailed(false);
@@ -305,9 +310,23 @@ export function BookDetailScreen() {
           <View
             style={[
               styles.heroBg,
-              { backgroundColor: theme.primary, paddingTop: 10 + insets.top },
+              { backgroundColor: theme.primary, paddingTop: 10 + insets.top, overflow: 'hidden' },
             ]}
           >
+            {coverUri && !imgFailed ? (
+              <>
+                <Image
+                  source={{ uri: coverUri }}
+                  resizeMode="cover"
+                  style={StyleSheet.absoluteFill}
+                />
+                <BlurView intensity={45} tint="dark" style={StyleSheet.absoluteFill} />
+                <LinearGradient
+                  colors={['rgba(15,23,42,0.42)', 'rgba(15,23,42,0.88)']}
+                  style={StyleSheet.absoluteFill}
+                />
+              </>
+            ) : null}
             {/* Top Nav Row */}
             <View style={styles.heroNavRow}>
               <TouchableOpacity onPress={() => navigation.goBack()} style={styles.heroIconBtn}>
@@ -373,10 +392,11 @@ export function BookDetailScreen() {
           </View>
 
           {/* Overlapping Quick Action Pill on Right */}
-          <View style={[styles.quickPill, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            {book.digital_file_uri ? (
+          <View style={[styles.quickPill, ELEVATION.floating, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            {book.digital_file_uri || book.cloud_file_url ? (
               <TouchableOpacity
                 onPress={() => navigation.navigate('BookReader', { bookId: book.book_id })}
+                hitSlop={TOUCH.hitSlop}
                 style={styles.quickPillBtn}
               >
                 <Ionicons name="book-outline" size={22} color={theme.primary} />
@@ -384,13 +404,21 @@ export function BookDetailScreen() {
             ) : (
               <TouchableOpacity
                 onPress={() => navigation.navigate('MainTabs', { screen: 'Activity' })}
+                hitSlop={TOUCH.hitSlop}
                 style={styles.quickPillBtn}
               >
                 <Ionicons name="stopwatch-outline" size={22} color={theme.primary} />
               </TouchableOpacity>
             )}
             <View style={[styles.quickDivider, { backgroundColor: theme.border }]} />
-            <TouchableOpacity onPress={() => setNoteModal(true)} style={styles.quickPillBtn}>
+            <TouchableOpacity
+              onPress={() => {
+                setDetailTab('notes');
+                setNoteModal(true);
+              }}
+              hitSlop={TOUCH.hitSlop}
+              style={styles.quickPillBtn}
+            >
               <Ionicons name="document-text-outline" size={22} color={theme.primary} />
             </TouchableOpacity>
           </View>
@@ -435,6 +463,56 @@ export function BookDetailScreen() {
         </ScrollView>
 
         <View style={{ paddingHorizontal: 16 }}>
+          {/* 3-Tab Segmented Switcher */}
+          <View
+            style={{
+              flexDirection: 'row',
+              backgroundColor: theme.card,
+              borderColor: theme.border,
+              borderWidth: 1,
+              borderRadius: RADIUS.md,
+              padding: 4,
+              marginBottom: 14,
+              gap: 4,
+            }}
+          >
+            {(
+              [
+                { key: 'overview', label: 'Overview' },
+                { key: 'softcopy', label: book.digital_file_uri || book.cloud_file_url ? 'Soft Copy •' : 'Soft Copy' },
+                { key: 'notes', label: `Notes (${bookNotes.length})` },
+              ] as const
+            ).map((t) => {
+              const active = detailTab === t.key;
+              return (
+                <ScalePressable
+                  key={t.key}
+                  haptic="light"
+                  onPress={() => setDetailTab(t.key)}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 8,
+                    borderRadius: RADIUS.sm,
+                    alignItems: 'center',
+                    backgroundColor: active ? theme.primary : 'transparent',
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: active ? '#FFF' : theme.textMuted,
+                      fontWeight: '700',
+                      fontSize: 12,
+                    }}
+                  >
+                    {t.label}
+                  </Text>
+                </ScalePressable>
+              );
+            })}
+          </View>
+
+          {detailTab === 'overview' ? (
+            <>
           {book.is_wishlist ? (
             <TouchableOpacity
               onPress={async () => {
@@ -594,7 +672,11 @@ export function BookDetailScreen() {
           </View>
 
           {/* Soft Copy & Reader */}
-          <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+          </>
+          ) : null}
+
+          {detailTab === 'softcopy' ? (
+          <View style={[styles.card, ELEVATION.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <Text style={[styles.sectionTitle, { color: theme.text }]}>Soft Copy & Reader</Text>
 
             {book.digital_file_uri ? (
@@ -735,9 +817,11 @@ export function BookDetailScreen() {
               </View>
             )}
           </View>
+          ) : null}
 
           {/* Quotes & Notes */}
-          <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+          {detailTab === 'notes' ? (
+          <View style={[styles.card, ELEVATION.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <Text style={[styles.sectionTitle, { color: theme.text, marginBottom: 0 }]}>
                 Quotes & Notes ({bookNotes.length})
@@ -764,6 +848,7 @@ export function BookDetailScreen() {
               ))
             )}
           </View>
+          ) : null}
         </View>
       </ScrollView>
 

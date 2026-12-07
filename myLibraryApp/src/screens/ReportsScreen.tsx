@@ -12,6 +12,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
+import { ELEVATION } from '../theme/tokens';
+import { ScalePressable } from '../components/ScalePressable';
 import {
   AnnualRewindData,
   BreakdownDimension,
@@ -193,14 +195,14 @@ export function ReportsScreen() {
 
       {/* Export Buttons */}
       <View style={styles.exportRow}>
-        <TouchableOpacity onPress={handleExportPdf} style={[styles.exportBtn, { backgroundColor: theme.primaryLight }]}>
+        <ScalePressable haptic="light" onPress={handleExportPdf} style={[styles.exportBtn, { backgroundColor: theme.primaryLight }]}>
           <Ionicons name="document-outline" size={16} color={theme.primary} />
           <Text style={{ color: theme.primary, fontWeight: '700', fontSize: 12 }}>Export PDF</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={handleExportCsv} style={[styles.exportBtn, { backgroundColor: theme.successLight }]}>
+        </ScalePressable>
+        <ScalePressable haptic="light" onPress={handleExportCsv} style={[styles.exportBtn, { backgroundColor: theme.successLight }]}>
           <Ionicons name="grid-outline" size={16} color={theme.success} />
           <Text style={{ color: theme.success, fontWeight: '700', fontSize: 12 }}>Export CSV</Text>
-        </TouchableOpacity>
+        </ScalePressable>
       </View>
 
       {/* Report Rows */}
@@ -251,7 +253,7 @@ export function ReportsScreen() {
 
 function KpiCard({ label, value, sub, theme }: { label: string; value: string; sub: string; theme: any }) {
   return (
-    <View style={[styles.kpiCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+    <View style={[styles.kpiCard, ELEVATION.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
       <Text style={[styles.kpiLabel, { color: theme.textMuted }]}>{label}</Text>
       <Text style={[styles.kpiValue, { color: theme.text }]}>{value}</Text>
       <Text style={[styles.kpiSub, { color: theme.textMuted }]} numberOfLines={1}>{sub}</Text>
