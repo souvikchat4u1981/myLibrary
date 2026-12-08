@@ -21,7 +21,7 @@ export async function getReadingLogs(monthPrefix?: string): Promise<ReadingLogEn
         `SELECT rl.*, b.book_name, b.author, b.publication, b.total_pages, b.image, b.rating
          FROM reading_log rl
          LEFT JOIN books b ON b.book_id = rl.book_id
-         WHERE rl.reading_date LIKE ? AND ${NON_TOREAD_SQL}
+         WHERE rl.reading_date LIKE ? AND ${NON_TOREAD_SQL} AND COALESCE(rl.duration_seconds, 0) = 0
          ORDER BY rl.reading_date DESC, rl.reading_id DESC`,
         [`${monthPrefix}%`]
       )
@@ -29,7 +29,7 @@ export async function getReadingLogs(monthPrefix?: string): Promise<ReadingLogEn
         `SELECT rl.*, b.book_name, b.author, b.publication, b.total_pages, b.image, b.rating
          FROM reading_log rl
          LEFT JOIN books b ON b.book_id = rl.book_id
-         WHERE ${NON_TOREAD_SQL}
+         WHERE ${NON_TOREAD_SQL} AND COALESCE(rl.duration_seconds, 0) = 0
          ORDER BY rl.reading_date DESC, rl.reading_id DESC
          LIMIT 100`
       );
@@ -51,6 +51,59 @@ export async function getReadingLogs(monthPrefix?: string): Promise<ReadingLogEn
     ...r,
     read_number: readNumByLogId[r.reading_id],
   }));
+}
+
+export async function getTimerSessions(): Promise<ReadingLogEntry[]> {
+  const db = await getDatabase();
+  return db.getAllAsync<ReadingLogEntry>(
+    `SELECT rl.*, b.book_name, b.author, b.publication, b.total_pages, b.image, b.rating
+     FROM reading_log rl
+     JOIN books b ON b.book_id = rl.book_id
+     WHERE COALESCE(rl.duration_seconds, 0) > 0
+     ORDER BY rl.reading_date DESC, rl.reading_id DESC`
+  );
+}
+
+export interface PersistedTimerState {
+  bookId: number;
+  bookName: string;
+  totalPages: number;
+  startedAtMs: number | null;
+  accumulatedSec: number;
+  startPage: string;
+  running: boolean;
+}
+
+export async function getActiveTimerState(): Promise<PersistedTimerState | null> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ config_value: string }>(
+    "SELECT config_value FROM configurations WHERE config_name = 'active_timer_state' LIMIT 1"
+  );
+  if (!row?.config_value) return null;
+  try {
+    return JSON.parse(row.config_value) as PersistedTimerState;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveActiveTimerState(state: PersistedTimerState | null): Promise<void> {
+  const db = await getDatabase();
+  const existing = await db.getFirstAsync<{ config_id: number }>(
+    "SELECT config_id FROM configurations WHERE config_name = 'active_timer_state' LIMIT 1"
+  );
+  const val = state ? JSON.stringify(state) : '';
+  if (existing) {
+    await db.runAsync('UPDATE configurations SET config_value = ? WHERE config_id = ?', [
+      val,
+      existing.config_id,
+    ]);
+  } else if (state) {
+    await db.runAsync(
+      "INSERT INTO configurations (config_name, config_value) VALUES ('active_timer_state', ?)",
+      [val]
+    );
+  }
 }
 
 export async function getToReadList(): Promise<ReadingLogEntry[]> {

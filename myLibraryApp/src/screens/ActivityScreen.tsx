@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
+  AppState,
   FlatList,
   Image,
   KeyboardAvoidingView,
@@ -32,14 +33,17 @@ import {
   deleteBookNote,
   deleteReadingLog,
   DetailedReadingStats,
+  getActiveTimerState,
   getBookCompletedInfo,
   getBookNotes,
   getDetailedReadingStats,
   getRandomBookNote,
   getReadingLogs,
   getReadingStats,
+  getTimerSessions,
   getToReadList,
   ReadingStats,
+  saveActiveTimerState,
   setDailyPagesGoal,
   setYearlyReadingGoal,
   StatBookDetail,
@@ -121,12 +125,17 @@ export function ActivityScreen() {
   const [notes, setNotes] = useState<BookNote[]>([]);
   const [borrows, setBorrows] = useState<BorrowRecord[]>([]);
 
-  // Timer state
+  // Timer state (wall-clock persisted so lock screen doesn't pause it)
   const [timerBook, setTimerBook] = useState<Book | null>(null);
   const [timerRunning, setTimerRunning] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [startPage, setStartPage] = useState('');
   const [endPage, setEndPage] = useState('');
+  const [timerSessions, setTimerSessions] = useState<ReadingLogEntry[]>([]);
+  const [timerSessionScope, setTimerSessionScope] = useState<'today' | 'month' | 'year' | 'all'>('month');
+  const [timerSessionQuery, setTimerSessionQuery] = useState('');
+  const timerStartedAtRef = useRef<number | null>(null);
+  const accumulatedSecRef = useRef<number>(0);
 
   // Shared modals
   const [bookPickerMode, setBookPickerMode] = useState<'log' | 'timer' | 'note' | 'borrow' | 'toread' | null>(null);
@@ -181,10 +190,11 @@ export function ActivityScreen() {
     const daysInCurMonth = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 0).getDate();
     const daysInCurYear = monthCursor.getFullYear() % 4 === 0 ? 366 : 365;
 
-    const [mLogs, yLogs, trList, st, rnd, allNotes, br, det] = await Promise.all([
+    const [mLogs, yLogs, trList, tSessions, st, rnd, allNotes, br, det] = await Promise.all([
       getReadingLogs(monthPrefix),
       getReadingLogs(yearPrefix),
       getToReadList(),
+      getTimerSessions(),
       getReadingStats(),
       getRandomBookNote(),
       getBookNotes(),
@@ -198,6 +208,7 @@ export function ActivityScreen() {
     setLogs(mLogs);
     setYearLogs(yLogs);
     setToReadList(trList);
+    setTimerSessions(tSessions);
     setStats(st);
     setRandomNote(rnd);
     setNotes(allNotes);
@@ -211,11 +222,96 @@ export function ActivityScreen() {
     }, [loadAll])
   );
 
+  // Restore active timer if app was locked or restarted while reading
+  useEffect(() => {
+    getActiveTimerState().then((saved) => {
+      if (!saved) return;
+      setTimerBook({
+        book_id: saved.bookId,
+        book_name: saved.bookName,
+        total_pages: saved.totalPages,
+      } as Book);
+      setStartPage(saved.startPage);
+      accumulatedSecRef.current = saved.accumulatedSec || 0;
+      if (saved.running && saved.startedAtMs) {
+        timerStartedAtRef.current = saved.startedAtMs;
+        const total = saved.accumulatedSec + Math.max(0, Math.floor((Date.now() - saved.startedAtMs) / 1000));
+        setElapsedSec(total);
+        setTimerRunning(true);
+      } else {
+        timerStartedAtRef.current = null;
+        setElapsedSec(saved.accumulatedSec || 0);
+        setTimerRunning(false);
+      }
+    });
+  }, []);
+
+  const syncWallClockTimer = useCallback(() => {
+    if (!timerRunning || !timerStartedAtRef.current) return;
+    const total =
+      accumulatedSecRef.current +
+      Math.max(0, Math.floor((Date.now() - timerStartedAtRef.current) / 1000));
+    setElapsedSec(total);
+  }, [timerRunning]);
+
   useEffect(() => {
     if (!timerRunning) return;
-    const id = setInterval(() => setElapsedSec((s) => s + 1), 1000);
-    return () => clearInterval(id);
-  }, [timerRunning]);
+    syncWallClockTimer();
+    const id = setInterval(syncWallClockTimer, 500);
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') syncWallClockTimer();
+    });
+    return () => {
+      clearInterval(id);
+      sub.remove();
+    };
+  }, [timerRunning, syncWallClockTimer]);
+
+  const persistTimer = (
+    running: boolean,
+    accumSec: number,
+    startedAtMs: number | null,
+    bookOverride?: Book | null,
+    spOverride?: string
+  ) => {
+    const b = bookOverride !== undefined ? bookOverride : timerBook;
+    if (!b) return;
+    saveActiveTimerState({
+      bookId: b.book_id,
+      bookName: b.book_name,
+      totalPages: b.total_pages ?? 0,
+      startedAtMs,
+      accumulatedSec: accumSec,
+      startPage: spOverride ?? startPage,
+      running,
+    });
+  };
+
+  const handleToggleTimer = () => {
+    if (timerRunning) {
+      const nowElapsed = timerStartedAtRef.current
+        ? accumulatedSecRef.current + Math.max(0, Math.floor((Date.now() - timerStartedAtRef.current) / 1000))
+        : elapsedSec;
+      accumulatedSecRef.current = nowElapsed;
+      timerStartedAtRef.current = null;
+      setElapsedSec(nowElapsed);
+      setTimerRunning(false);
+      persistTimer(false, nowElapsed, null);
+    } else {
+      const now = Date.now();
+      timerStartedAtRef.current = now;
+      setTimerRunning(true);
+      persistTimer(true, accumulatedSecRef.current, now);
+    }
+  };
+
+  const handleResetTimer = () => {
+    setTimerRunning(false);
+    timerStartedAtRef.current = null;
+    accumulatedSecRef.current = 0;
+    setElapsedSec(0);
+    saveActiveTimerState(null);
+  };
 
   const openBookPicker = async (mode: 'log' | 'timer' | 'note' | 'borrow' | 'toread') => {
     setBookPickerMode(mode);
@@ -392,7 +488,15 @@ export function ActivityScreen() {
       Alert.alert('Select Book', 'Choose a book before saving the timer session.');
       return;
     }
+    const finalElapsed =
+      timerRunning && timerStartedAtRef.current
+        ? accumulatedSecRef.current + Math.max(0, Math.floor((Date.now() - timerStartedAtRef.current) / 1000))
+        : elapsedSec;
     setTimerRunning(false);
+    timerStartedAtRef.current = null;
+    accumulatedSecRef.current = 0;
+    await saveActiveTimerState(null);
+
     const sp = parseInt(startPage, 10) || 0;
     const ep = parseInt(endPage, 10) || sp;
     const pages = Math.max(0, ep - sp);
@@ -402,13 +506,13 @@ export function ActivityScreen() {
       book_id: timerBook.book_id,
       status: finished ? 'Completed' : 'Reading',
       pages_read: pages,
-      duration_seconds: elapsedSec,
+      duration_seconds: Math.max(1, finalElapsed),
       start_page: sp,
       end_page: ep,
     });
 
-    const mins = Math.max(1, Math.round(elapsedSec / 60));
-    const speed = elapsedSec > 60 && pages > 0 ? Math.round((pages / elapsedSec) * 3600) : 0;
+    const mins = Math.max(1, Math.round(finalElapsed / 60));
+    const speed = finalElapsed > 60 && pages > 0 ? Math.round((pages / finalElapsed) * 3600) : 0;
     Alert.alert(
       'Session Saved',
       `${pages} pages in ${mins} min${speed > 0 ? ` (${speed} pages/hr)` : ''}.`
@@ -1184,77 +1288,228 @@ export function ActivityScreen() {
         </ScrollView>
       ) : null}
 
-      {tab === 'timer' ? (
-        <ScrollView contentContainerStyle={{ padding: 18 }}>
-          <View style={[styles.timerCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            <TouchableOpacity
-              onPress={() => openBookPicker('timer')}
-              style={[styles.selectBookBtn, { backgroundColor: theme.primaryLight, borderColor: theme.primary }]}
-            >
-              <Ionicons name="book-outline" size={18} color={theme.primary} />
-              <Text style={{ color: theme.primary, fontWeight: '700', flex: 1 }} numberOfLines={1}>
-                {timerBook ? timerBook.book_name : 'Tap to Select Book'}
-              </Text>
-            </TouchableOpacity>
+      {tab === 'timer' ? (() => {
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const curMonthStr = todayStr.slice(0, 7);
+        const curYearStr = todayStr.slice(0, 4);
+        const tq = timerSessionQuery.trim().toLowerCase();
+        const filteredSessions = timerSessions.filter((s) => {
+          const d = (s.reading_date || '').slice(0, 10);
+          if (timerSessionScope === 'today' && d !== todayStr) return false;
+          if (timerSessionScope === 'month' && !d.startsWith(curMonthStr)) return false;
+          if (timerSessionScope === 'year' && !d.startsWith(curYearStr)) return false;
+          if (!tq) return true;
+          return (
+            (s.book_name ?? '').toLowerCase().includes(tq) ||
+            (s.author ?? '').toLowerCase().includes(tq) ||
+            d.includes(tq)
+          );
+        });
+        const totalFilteredSec = filteredSessions.reduce((acc, s) => acc + (s.duration_seconds || 0), 0);
+        const totalFilteredPages = filteredSessions.reduce((acc, s) => acc + (s.pages_read || 0), 0);
 
-            <Text style={[styles.clockText, { color: theme.text }]}>{formatDuration(elapsedSec)}</Text>
+        return (
+          <FlatList
+            data={filteredSessions}
+            keyExtractor={(s) => `ts-${s.reading_id}`}
+            contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
+            initialNumToRender={15}
+            maxToRenderPerBatch={15}
+            windowSize={5}
+            keyboardShouldPersistTaps="handled"
+            ListHeaderComponent={
+              <View>
+                <View style={[styles.timerCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                  <TouchableOpacity
+                    onPress={() => openBookPicker('timer')}
+                    style={[styles.selectBookBtn, { backgroundColor: theme.primaryLight, borderColor: theme.primary }]}
+                  >
+                    <Ionicons name="book-outline" size={18} color={theme.primary} />
+                    <Text style={{ color: theme.primary, fontWeight: '700', flex: 1 }} numberOfLines={1}>
+                      {timerBook ? timerBook.book_name : 'Tap to Select Book'}
+                    </Text>
+                  </TouchableOpacity>
 
-            <View style={{ flexDirection: 'row', gap: 12, marginTop: 12 }}>
-              <TouchableOpacity
-                onPress={() => setTimerRunning((r) => !r)}
-                style={[styles.saveBtn, { flex: 1, backgroundColor: timerRunning ? theme.warning : theme.primary }]}
-              >
-                <Text style={{ color: '#FFF', fontWeight: '700' }}>
-                  {timerRunning ? 'Pause' : elapsedSec > 0 ? 'Resume' : 'Start Reading'}
-                </Text>
-              </TouchableOpacity>
-              {elapsedSec > 0 ? (
-                <TouchableOpacity
-                  onPress={() => {
-                    setTimerRunning(false);
-                    setElapsedSec(0);
-                  }}
-                  style={[styles.outlineBtn, { borderColor: theme.danger }]}
+                  <Text style={[styles.clockText, { color: theme.text }]}>{formatDuration(elapsedSec)}</Text>
+
+                  <View style={{ flexDirection: 'row', gap: 12, marginTop: 12 }}>
+                    <TouchableOpacity
+                      onPress={handleToggleTimer}
+                      style={[styles.saveBtn, { flex: 1, backgroundColor: timerRunning ? theme.warning : theme.primary }]}
+                    >
+                      <Text style={{ color: '#FFF', fontWeight: '700' }}>
+                        {timerRunning ? 'Pause' : elapsedSec > 0 ? 'Resume' : 'Start Reading'}
+                      </Text>
+                    </TouchableOpacity>
+                    {elapsedSec > 0 ? (
+                      <TouchableOpacity
+                        onPress={handleResetTimer}
+                        style={[styles.outlineBtn, { borderColor: theme.danger }]}
+                      >
+                        <Text style={{ color: theme.danger, fontWeight: '700' }}>Reset</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                  {timerRunning ? (
+                    <Text style={{ color: theme.textMuted, fontSize: 11, textAlign: 'center', marginTop: 8 }}>
+                      Timer keeps running accurately even when your screen locks.
+                    </Text>
+                  ) : null}
+
+                  <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.label, { color: theme.textMuted }]}>Start Page</Text>
+                      <TextInput
+                        value={startPage}
+                        onChangeText={setStartPage}
+                        keyboardType="numeric"
+                        placeholder="0"
+                        placeholderTextColor={theme.textMuted}
+                        style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.label, { color: theme.textMuted }]}>End Page</Text>
+                      <TextInput
+                        value={endPage}
+                        onChangeText={setEndPage}
+                        keyboardType="numeric"
+                        placeholder="e.g. 42"
+                        placeholderTextColor={theme.textMuted}
+                        style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                      />
+                    </View>
+                  </View>
+
+                  <TouchableOpacity
+                    onPress={handleFinishTimer}
+                    style={[styles.saveBtn, { backgroundColor: theme.success, marginTop: 16 }]}
+                  >
+                    <Text style={{ color: '#FFF', fontWeight: '700' }}>Finish & Save Session</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* Timer Sessions Filter & Search Header */}
+                <View style={{ marginTop: 18, marginBottom: 10 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <Text style={[styles.statSectionTitle, { color: theme.textMuted, marginBottom: 0 }]}>
+                      Timer Sessions ({filteredSessions.length})
+                    </Text>
+                    <Text style={{ color: theme.primary, fontSize: 11, fontWeight: '700' }}>
+                      {Math.round(totalFilteredSec / 60)}m • {totalFilteredPages}p
+                    </Text>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', gap: 6, marginBottom: 8 }}>
+                    {(
+                      [
+                        { key: 'today', label: 'Today' },
+                        { key: 'month', label: 'This Month' },
+                        { key: 'year', label: 'This Year' },
+                        { key: 'all', label: 'All' },
+                      ] as const
+                    ).map((sc) => {
+                      const active = timerSessionScope === sc.key;
+                      return (
+                        <TouchableOpacity
+                          key={sc.key}
+                          onPress={() => setTimerSessionScope(sc.key)}
+                          style={[
+                            styles.pill,
+                            {
+                              backgroundColor: active ? theme.primary : theme.card,
+                              borderWidth: 1,
+                              borderColor: active ? theme.primary : theme.border,
+                            },
+                          ]}
+                        >
+                          <Text style={{ color: active ? '#FFF' : theme.text, fontSize: 11, fontWeight: '700' }}>
+                            {sc.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      borderWidth: 1,
+                      borderColor: theme.border,
+                      backgroundColor: theme.card,
+                      borderRadius: RADIUS.sm,
+                      paddingHorizontal: 10,
+                    }}
+                  >
+                    <Ionicons name="search" size={16} color={theme.textMuted} />
+                    <TextInput
+                      value={timerSessionQuery}
+                      onChangeText={setTimerSessionQuery}
+                      placeholder="Filter by book name or date (YYYY-MM-DD)..."
+                      placeholderTextColor={theme.textMuted}
+                      style={{ flex: 1, color: theme.text, fontSize: 13, paddingVertical: 8, paddingHorizontal: 8 }}
+                    />
+                    {timerSessionQuery.length > 0 ? (
+                      <TouchableOpacity onPress={() => setTimerSessionQuery('')} hitSlop={TOUCH.hitSlop}>
+                        <Ionicons name="close-circle" size={18} color={theme.textMuted} />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                </View>
+              </View>
+            }
+            renderItem={({ item: s }) => {
+              const dur = s.duration_seconds || 0;
+              const speed = dur > 60 && s.pages_read > 0 ? Math.round((s.pages_read / dur) * 3600) : 0;
+              return (
+                <ScalePressable
+                  haptic="light"
+                  onPress={() => navigation.navigate('BookDetail', { bookId: s.book_id })}
+                  style={[styles.card, ELEVATION.card, { backgroundColor: theme.card, borderColor: theme.border, borderRadius: RADIUS.md }]}
                 >
-                  <Text style={{ color: theme.danger, fontWeight: '700' }}>Reset</Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.label, { color: theme.textMuted }]}>Start Page</Text>
-                <TextInput
-                  value={startPage}
-                  onChangeText={setStartPage}
-                  keyboardType="numeric"
-                  placeholder="0"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { color: theme.text, borderColor: theme.border }]}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.label, { color: theme.textMuted }]}>End Page</Text>
-                <TextInput
-                  value={endPage}
-                  onChangeText={setEndPage}
-                  keyboardType="numeric"
-                  placeholder="e.g. 42"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { color: theme.text, borderColor: theme.border }]}
-                />
-              </View>
-            </View>
-
-            <TouchableOpacity
-              onPress={handleFinishTimer}
-              style={[styles.saveBtn, { backgroundColor: theme.success, marginTop: 16 }]}
-            >
-              <Text style={{ color: '#FFF', fontWeight: '700' }}>Finish & Save Session</Text>
-            </TouchableOpacity>
-          </View>
-        </ScrollView>
-      ) : null}
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }} numberOfLines={1}>
+                      {s.book_name ?? `Book #${s.book_id}`}
+                    </Text>
+                    <Text style={{ color: theme.primary, fontSize: 12, fontWeight: '600', marginTop: 2 }}>
+                      {s.reading_date?.slice(0, 10)} • {formatDuration(dur)}
+                      {s.pages_read > 0 ? ` • ${s.pages_read}p` : ''}
+                      {speed > 0 ? ` (${speed} p/hr)` : ''}
+                    </Text>
+                    {(s.start_page || s.end_page) ? (
+                      <Text style={{ color: theme.textMuted, fontSize: 11, marginTop: 2 }}>
+                        Pages {s.start_page ?? 0} → {s.end_page ?? 0} • {s.status}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <TouchableOpacity
+                    hitSlop={TOUCH.hitSlop}
+                    onPress={() =>
+                      Alert.alert('Delete Session', 'Delete this timer session?', [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Delete',
+                          style: 'destructive',
+                          onPress: () => deleteReadingLog(s.reading_id).then(loadAll),
+                        },
+                      ])
+                    }
+                    style={{ padding: 6 }}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={theme.danger} />
+                  </TouchableOpacity>
+                </ScalePressable>
+              );
+            }}
+            ListEmptyComponent={
+              <Text style={{ color: theme.textMuted, fontSize: 12, textAlign: 'center', marginTop: 24 }}>
+                No timer sessions match this filter.
+              </Text>
+            }
+          />
+        );
+      })() : null}
 
       {tab === 'notes' ? (
         <>
@@ -1827,7 +2082,7 @@ export function ActivityScreen() {
               styles.heroBanner,
               {
                 backgroundColor: theme.primary,
-                paddingTop: 14,
+                paddingTop: insets.top + 4,
                 paddingBottom: 16,
                 flexDirection: 'row',
                 alignItems: 'center',
