@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FireworksOverlay } from '../components/FireworksOverlay';
+import { GlassSurface, GlossyHeroBanner } from '../components/GlassSurface';
 import { PIE_PALETTE, PieStatCard } from '../components/PieStatCard';
 import { ScalePressable } from '../components/ScalePressable';
 import { StarRatingDisplay, StarRatingInput } from '../components/StarRatingInput';
@@ -593,12 +594,15 @@ export function ActivityScreen() {
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.bg }]}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={[styles.container, { backgroundColor: theme.bg }]}
+    >
       {/* Curved Header Banner */}
-      <View
+      <GlossyHeroBanner
         style={[
           styles.heroBanner,
-          { backgroundColor: theme.primary, paddingTop: 14 + insets.top, height: 130 + insets.top },
+          { paddingTop: 14 + insets.top, height: 130 + insets.top },
         ]}
       >
         <Text style={styles.heroTitle}>Reading & Activity</Text>
@@ -607,19 +611,16 @@ export function ActivityScreen() {
             ? `${stats.streakDays}d streak • ${stats.completedThisYear}/${stats.yearlyGoal} books this year`
             : 'Track your daily reading, quotes & borrows'}
         </Text>
-      </View>
+      </GlossyHeroBanner>
 
       {/* Floating Top Tabs */}
-      <View
+      <GlassSurface
+        borderRadius={14}
         style={[
           styles.tabs,
           {
-            borderColor: theme.border,
-            backgroundColor: theme.card,
             marginHorizontal: 14,
             marginTop: -44,
-            borderRadius: 14,
-            borderWidth: 1,
             elevation: 4,
             zIndex: 2,
           },
@@ -650,7 +651,7 @@ export function ActivityScreen() {
             </ScalePressable>
           ))}
         </ScrollView>
-      </View>
+      </GlassSurface>
 
       {tab === 'calendar' ? (
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 90 }}>
@@ -1594,7 +1595,7 @@ export function ActivityScreen() {
               </Text>
             }
           />
-          <TouchableOpacity onPress={() => openBookPicker('note')} style={[styles.fab, { backgroundColor: theme.primary }]}>
+          <TouchableOpacity onPress={() => openBookPicker('note')} style={[styles.fab, { bottom: 78 + insets.bottom, backgroundColor: theme.primary }]}>
             <Ionicons name="add" size={28} color="#FFF" />
           </TouchableOpacity>
         </>
@@ -1651,7 +1652,7 @@ export function ActivityScreen() {
               <Text style={{ color: theme.textMuted, textAlign: 'center', marginTop: 40 }}>No borrow records.</Text>
             }
           />
-          <TouchableOpacity onPress={() => openBookPicker('borrow')} style={[styles.fab, { backgroundColor: theme.primary }]}>
+          <TouchableOpacity onPress={() => openBookPicker('borrow')} style={[styles.fab, { bottom: 78 + insets.bottom, backgroundColor: theme.primary }]}>
             <Ionicons name="add" size={28} color="#FFF" />
           </TouchableOpacity>
         </>
@@ -2077,11 +2078,10 @@ export function ActivityScreen() {
       {/* Stat Breakdown Details Modal (Curved Hero Header + Modern Cards + Expand/Compress) */}
       <Modal visible={statDetailModal !== null} animationType="slide" onRequestClose={() => setStatDetailModal(null)}>
         <View style={[styles.container, { backgroundColor: theme.bg, paddingBottom: insets.bottom }]}>
-          <View
+          <GlossyHeroBanner
             style={[
               styles.heroBanner,
               {
-                backgroundColor: theme.primary,
                 paddingTop: insets.top + 4,
                 paddingBottom: 16,
                 flexDirection: 'row',
@@ -2151,7 +2151,7 @@ export function ActivityScreen() {
                 <Ionicons name="close" size={20} color="#FFFFFF" />
               </TouchableOpacity>
             </View>
-          </View>
+          </GlossyHeroBanner>
           <View style={{ flex: 1, paddingHorizontal: 14, paddingTop: 12 }}>
           {statDetailModal?.history ? (
             <FlatList
@@ -2343,7 +2343,7 @@ export function ActivityScreen() {
       </Modal>
 
       <FireworksOverlay visible={showFireworks} onFinish={() => setShowFireworks(false)} />
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

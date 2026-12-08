@@ -2,9 +2,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
 import { getDatabase } from './src/db/database';
@@ -21,7 +22,7 @@ const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 
 function MainTabs() {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   return (
     <Tab.Navigator
@@ -29,15 +30,37 @@ function MainTabs() {
         headerStyle: { backgroundColor: theme.card, elevation: 0, shadowOpacity: 0 },
         headerTintColor: theme.text,
         tabBarShowLabel: true,
+        tabBarBackground: () => (
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                borderTopLeftRadius: 22,
+                borderTopRightRadius: 22,
+                overflow: 'hidden',
+                backgroundColor: isDark ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.8)',
+              },
+            ]}
+          >
+            <BlurView
+              intensity={isDark ? 45 : 70}
+              tint={isDark ? 'dark' : 'light'}
+              experimentalBlurMethod="dimezisBlurView"
+              style={StyleSheet.absoluteFill}
+            />
+          </View>
+        ),
         tabBarStyle: {
-          backgroundColor: theme.card,
-          borderTopColor: theme.border,
+          position: 'absolute',
+          backgroundColor: 'transparent',
+          borderTopColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.75)',
+          borderTopWidth: 1,
           borderTopLeftRadius: 22,
           borderTopRightRadius: 22,
           height: 62 + insets.bottom,
           paddingBottom: Math.max(8, insets.bottom),
           paddingTop: 6,
-          elevation: 10,
+          elevation: 0,
         },
         tabBarActiveTintColor: theme.primary,
         tabBarInactiveTintColor: theme.textMuted,

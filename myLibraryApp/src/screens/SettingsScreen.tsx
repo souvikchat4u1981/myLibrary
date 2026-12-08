@@ -21,6 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import appConfig from '../../app.json';
 import { DB_CONFIG } from '../config/dbConfig';
 import { useTheme } from '../context/ThemeContext';
+import { GlossyHeroBanner } from '../components/GlassSurface';
 import { THEME_COLORS } from '../theme/colors';
 import { clearAllData } from '../db/database';
 import {
@@ -293,10 +294,10 @@ export function SettingsScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
-      <View style={[styles.heroBanner, { backgroundColor: theme.primary, paddingTop: 14 + insets.top, height: 130 + insets.top }]}>
+      <GlossyHeroBanner style={[styles.heroBanner, { paddingTop: 14 + insets.top, height: 130 + insets.top }]}>
         <Text style={styles.heroTitle}>Settings</Text>
         <Text style={styles.heroSub}>Media imports, WebP compression, backup & SQL dump</Text>
-      </View>
+      </GlossyHeroBanner>
       <ScrollView
         style={[styles.container, { marginTop: -48, zIndex: 2 }]}
         contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 40 }}

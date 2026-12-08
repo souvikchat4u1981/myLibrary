@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import React, { useEffect, useRef } from 'react';
 import {
   Animated,
@@ -6,6 +7,7 @@ import {
   PanResponder,
   StyleSheet,
   Text,
+  View,
 } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
 
@@ -26,7 +28,7 @@ export function FloatingScrollTopButton({
   onPress,
   initialBottom = 92,
 }: Props) {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const { width: screenW, height: screenH } = Dimensions.get('window');
 
   // Position relative to top-left
@@ -103,8 +105,9 @@ export function FloatingScrollTopButton({
       style={[
         styles.pill,
         {
-          backgroundColor: theme.card,
+          backgroundColor: isDark ? 'rgba(15, 23, 42, 0.65)' : 'rgba(255, 255, 255, 0.72)',
           borderColor: theme.primary,
+          overflow: 'hidden',
           transform: [
             { translateX: pan.x },
             { translateY: pan.y },
@@ -114,8 +117,16 @@ export function FloatingScrollTopButton({
         },
       ]}
     >
-      <Ionicons name="arrow-up" size={16} color={theme.primary} />
-      <Text style={{ color: theme.primary, fontWeight: '800', fontSize: 12 }}>Top</Text>
+      <BlurView
+        intensity={isDark ? 35 : 60}
+        tint={isDark ? 'dark' : 'light'}
+        experimentalBlurMethod="dimezisBlurView"
+        style={StyleSheet.absoluteFill}
+      />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <Ionicons name="arrow-up" size={16} color={theme.primary} />
+        <Text style={{ color: theme.primary, fontWeight: '800', fontSize: 12 }}>Top</Text>
+      </View>
     </Animated.View>
   );
 }

@@ -18,6 +18,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookCard } from '../components/BookCard';
 import { FloatingScrollTopButton } from '../components/FloatingScrollTopButton';
+import { GlassSurface, GlossyHeroBanner } from '../components/GlassSurface';
 import { ScalePressable } from '../components/ScalePressable';
 import { SkeletonLibrary } from '../components/SkeletonLoader';
 import { useTheme } from '../context/ThemeContext';
@@ -153,10 +154,10 @@ export function LibraryScreen() {
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
       {/* Curved Header Banner */}
-      <View
+      <GlossyHeroBanner
         style={[
           styles.heroBanner,
-          { backgroundColor: theme.primary, paddingTop: 14 + insets.top, height: 130 + insets.top },
+          { paddingTop: 14 + insets.top, height: 130 + insets.top },
         ]}
       >
         <View style={styles.heroTopRow}>
@@ -177,7 +178,7 @@ export function LibraryScreen() {
         </View>
 
         {/* Search Bar inside Hero */}
-        <View style={[styles.searchRow, { backgroundColor: theme.card, borderColor: 'transparent' }]}>
+        <GlassSurface borderRadius={12} style={[styles.searchRow, { borderColor: 'transparent' }]}>
           <Ionicons name="search" size={18} color={theme.textMuted} />
           <TextInput
             value={query}
@@ -192,8 +193,8 @@ export function LibraryScreen() {
               <Ionicons name="close-circle" size={18} color={theme.textMuted} />
             </TouchableOpacity>
           ) : null}
-        </View>
-      </View>
+        </GlassSurface>
+      </GlossyHeroBanner>
 
       {/* Quick Filter Chips */}
       <View>
@@ -502,13 +503,14 @@ export function LibraryScreen() {
       <FloatingScrollTopButton
         visible={showScrollTop}
         isScrolling={isScrolling}
+        initialBottom={84 + insets.bottom}
         onPress={() => listRef.current?.scrollToOffset({ offset: 0, animated: true })}
       />
 
       {/* Floating Add Button */}
       <TouchableOpacity
         onPress={() => navigation.navigate('BookForm', {})}
-        style={[styles.fab, ELEVATION.floating, { backgroundColor: theme.primary }]}
+        style={[styles.fab, ELEVATION.floating, { bottom: 78 + insets.bottom, backgroundColor: theme.primary }]}
       >
         <Ionicons name="add" size={28} color="#FFFFFF" />
       </TouchableOpacity>

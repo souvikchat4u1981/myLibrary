@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookCard } from '../components/BookCard';
+import { GlassSurface, GlossyHeroBanner } from '../components/GlassSurface';
 import { ScalePressable } from '../components/ScalePressable';
 import { useTheme } from '../context/ThemeContext';
 import { ELEVATION } from '../theme/tokens';
@@ -56,6 +57,7 @@ export function ShelvesScreen() {
 
   const currentParentId = breadcrumbs[breadcrumbs.length - 1].id;
   const flatListRef = useRef<FlatList<BookShelf>>(null);
+  const loadingMoreRef = useRef(false);
   const scrollOffsetsRef = useRef<Record<number, number>>({});
   const shelfLimitsByParentRef = useRef<Record<number, number>>({});
   const pendingScrollRestoreRef = useRef<number | null>(null);
@@ -111,13 +113,19 @@ export function ShelvesScreen() {
       });
       return;
     }
-    if (currentParentId > 0 && books.length < booksTotal) {
-      const res = await searchBooks({ shelfId: currentParentId }, SHELF_PAGE_SIZE, books.length);
-      setBooks((prev) => {
-        const next = [...prev, ...res.items];
-        booksCountRef.current = next.length;
-        return next;
-      });
+    if (currentParentId > 0 && books.length < booksTotal && !loadingMoreRef.current) {
+      loadingMoreRef.current = true;
+      try {
+        const res = await searchBooks({ shelfId: currentParentId }, SHELF_PAGE_SIZE, books.length);
+        setBooks((prev) => {
+          const seen = new Set(prev.map((x) => x.book_id));
+          const merged = [...prev, ...res.items.filter((x) => !seen.has(x.book_id))];
+          booksCountRef.current = merged.length;
+          return merged;
+        });
+      } finally {
+        loadingMoreRef.current = false;
+      }
     }
   }, [shelfLimit, allShelves.length, currentParentId, books.length, booksTotal]);
 
@@ -149,7 +157,11 @@ export function ShelvesScreen() {
 
   const openShelf = (shelf: BookShelf) => {
     setSearchQuery('');
-    setBreadcrumbs((prev) => [...prev, { id: shelf.shelf_id, name: shelf.shelf_name }]);
+    setBreadcrumbs((prev) =>
+      prev.some((b) => b.id === shelf.shelf_id)
+        ? prev
+        : [...prev, { id: shelf.shelf_id, name: shelf.shelf_name }]
+    );
   };
 
   const handleAddShelf = async () => {
@@ -177,7 +189,7 @@ export function ShelvesScreen() {
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
       {/* Curved Hero Banner */}
-      <View style={[styles.heroBanner, { backgroundColor: theme.primary, paddingTop: 14 + insets.top, height: 130 + insets.top }]}>
+      <GlossyHeroBanner style={[styles.heroBanner, { paddingTop: 14 + insets.top, height: 130 + insets.top }]}>
         <View style={styles.heroTopRow}>
           <View>
             <Text style={styles.heroTitle}>Shelves</Text>
@@ -197,7 +209,7 @@ export function ShelvesScreen() {
           </TouchableOpacity>
         </View>
 
-        <View style={[styles.searchRow, { backgroundColor: theme.card, borderColor: 'transparent' }]}>
+        <GlassSurface borderRadius={12} style={[styles.searchRow, { borderColor: 'transparent' }]}>
           <Ionicons name="search" size={18} color={theme.textMuted} />
           <TextInput
             value={searchQuery}
@@ -211,8 +223,8 @@ export function ShelvesScreen() {
               <Ionicons name="close-circle" size={18} color={theme.textMuted} />
             </TouchableOpacity>
           ) : null}
-        </View>
-      </View>
+        </GlassSurface>
+      </GlossyHeroBanner>
 
       {/* Sort Chips */}
       <View>
@@ -245,7 +257,7 @@ export function ShelvesScreen() {
         <View style={[styles.crumbBar, { borderColor: theme.border, backgroundColor: theme.card }]}>
           {breadcrumbs.map((b, idx) => (
             <TouchableOpacity
-              key={b.id}
+              key={`${b.id}-${idx}`}
               onPress={() => setBreadcrumbs((prev) => prev.slice(0, idx + 1))}
               style={styles.crumbItem}
             >
@@ -436,7 +448,7 @@ export function ShelvesScreen() {
       {currentParentId > 0 ? (
         <TouchableOpacity
           onPress={() => navigation.navigate('BookForm', { shelfId: currentParentId })}
-          style={[styles.fab, { bottom: 84, backgroundColor: theme.success }]}
+          style={[styles.fab, { bottom: 146 + insets.bottom, backgroundColor: theme.success }]}
         >
           <Ionicons name="add" size={26} color="#FFFFFF" />
         </TouchableOpacity>
@@ -444,7 +456,7 @@ export function ShelvesScreen() {
 
       <TouchableOpacity
         onPress={() => setModalOpen(true)}
-        style={[styles.fab, { backgroundColor: theme.primary }]}
+        style={[styles.fab, { bottom: 78 + insets.bottom, backgroundColor: theme.primary }]}
       >
         <Ionicons name="folder-open" size={22} color="#FFFFFF" />
       </TouchableOpacity>

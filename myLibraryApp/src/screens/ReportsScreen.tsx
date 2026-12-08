@@ -13,6 +13,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { ELEVATION } from '../theme/tokens';
+import { GlossyHeroBanner } from '../components/GlassSurface';
 import { ScalePressable } from '../components/ScalePressable';
 import {
   AnnualRewindData,
@@ -115,10 +116,10 @@ export function ReportsScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.bg }]}>
-      <View style={[styles.heroBanner, { backgroundColor: theme.primary, paddingTop: 14 + insets.top, height: 130 + insets.top }]}>
+      <GlossyHeroBanner style={[styles.heroBanner, { paddingTop: 14 + insets.top, height: 130 + insets.top }]}>
         <Text style={styles.heroTitle}>Reports & Analytics</Text>
         <Text style={styles.heroSub}>Library overview, reading trends & PDF/CSV exports</Text>
-      </View>
+      </GlossyHeroBanner>
       <ScrollView
         style={[styles.container, { marginTop: -48, zIndex: 2 }]}
         contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 4, paddingBottom: 40 }}
