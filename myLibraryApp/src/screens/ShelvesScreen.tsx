@@ -62,23 +62,28 @@ export function ShelvesScreen() {
   const shelfLimitsByParentRef = useRef<Record<number, number>>({});
   const pendingScrollRestoreRef = useRef<number | null>(null);
   const booksCountRef = useRef(SHELF_PAGE_SIZE);
-  const lastContextKeyRef = useRef('');
+  const skipNextFocusRef = useRef(true);
 
   const loadData = useCallback(
     async (preservePagination = false, restoreScroll = false) => {
-      const childShelves = await getShelves(currentParentId, searchQuery, sortBy);
+      const shouldLoadBooks = currentParentId > 0 && searchQuery.trim().length === 0;
+      const limit = preservePagination ? Math.max(SHELF_PAGE_SIZE, booksCountRef.current) : SHELF_PAGE_SIZE;
+
+      const [childShelves, booksRes] = await Promise.all([
+        getShelves(currentParentId, searchQuery, sortBy),
+        shouldLoadBooks ? searchBooks({ shelfId: currentParentId }, limit, 0) : Promise.resolve(null),
+      ]);
+
       setAllShelves(childShelves);
       const savedLimit = shelfLimitsByParentRef.current[currentParentId] ?? SHELF_PAGE_SIZE;
       const targetLimit = preservePagination || restoreScroll ? savedLimit : SHELF_PAGE_SIZE;
       shelfLimitsByParentRef.current[currentParentId] = targetLimit;
       setShelfLimit(targetLimit);
 
-      if (currentParentId > 0 && searchQuery.trim().length === 0) {
-        const limit = preservePagination ? Math.max(SHELF_PAGE_SIZE, booksCountRef.current) : SHELF_PAGE_SIZE;
-        const res = await searchBooks({ shelfId: currentParentId }, limit, 0);
-        booksCountRef.current = res.items.length;
-        setBooks(res.items);
-        setBooksTotal(res.total);
+      if (booksRes) {
+        booksCountRef.current = booksRes.items.length;
+        setBooks(booksRes.items);
+        setBooksTotal(booksRes.total);
       } else {
         booksCountRef.current = SHELF_PAGE_SIZE;
         setBooks([]);
@@ -132,15 +137,15 @@ export function ShelvesScreen() {
   const shelves = allShelves.slice(0, shelfLimit);
 
   useEffect(() => {
-    const key = `${currentParentId}|${searchQuery}|${sortBy}`;
-    lastContextKeyRef.current = key;
+    skipNextFocusRef.current = true;
     loadData(false, true);
   }, [currentParentId, searchQuery, sortBy, loadData]);
 
   useFocusEffect(
     useCallback(() => {
-      const key = `${currentParentId}|${searchQuery}|${sortBy}`;
-      if (lastContextKeyRef.current === key) {
+      if (skipNextFocusRef.current) {
+        skipNextFocusRef.current = false;
+      } else {
         loadData(true, false);
       }
 

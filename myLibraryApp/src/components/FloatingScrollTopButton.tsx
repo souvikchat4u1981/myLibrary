@@ -5,6 +5,7 @@ import {
   Animated,
   Dimensions,
   PanResponder,
+  Platform,
   StyleSheet,
   Text,
   View,
@@ -117,12 +118,13 @@ export function FloatingScrollTopButton({
         },
       ]}
     >
-      <BlurView
-        intensity={isDark ? 35 : 60}
-        tint={isDark ? 'dark' : 'light'}
-        experimentalBlurMethod="dimezisBlurView"
-        style={StyleSheet.absoluteFill}
-      />
+      {Platform.OS === 'ios' ? (
+        <BlurView
+          intensity={isDark ? 35 : 60}
+          tint={isDark ? 'dark' : 'light'}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
         <Ionicons name="arrow-up" size={16} color={theme.primary} />
         <Text style={{ color: theme.primary, fontWeight: '800', fontSize: 12 }}>Top</Text>
