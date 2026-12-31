@@ -338,9 +338,9 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(15, 23, 42, 0.78)',
     paddingHorizontal: 9,
-    paddingVertical: 8,
+    paddingTop: 22,
+    paddingBottom: 8,
   },
   gridOverlayTitle: {
     color: '#FFFFFF',

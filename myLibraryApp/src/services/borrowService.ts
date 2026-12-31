@@ -1,5 +1,6 @@
 import { getDatabase } from '../db/database';
 import type { BorrowRecord } from '../types/library';
+import { getLocalDateString } from '../utils/dateUtils';
 
 export async function getBorrows(onlyActive = false): Promise<BorrowRecord[]> {
   const db = await getDatabase();
@@ -27,7 +28,7 @@ export async function addBorrow(record: {
     [
       record.borrow_by,
       record.book_id,
-      record.borrow_date ?? new Date().toISOString().slice(0, 10),
+      record.borrow_date ?? getLocalDateString(),
       record.return_date ?? null,
       record.comment ?? null,
     ]
@@ -39,7 +40,7 @@ export async function markBorrowReturned(borrowId: number): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
     'UPDATE borrow SET is_return = 1, return_date = COALESCE(return_date, ?) WHERE borrow_id = ?',
-    [new Date().toISOString().slice(0, 10), borrowId]
+    [getLocalDateString(), borrowId]
   );
 }
 

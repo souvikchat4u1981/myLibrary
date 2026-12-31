@@ -6,7 +6,9 @@ import {
   BackHandler,
   FlatList,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -430,7 +432,7 @@ export function ShelvesScreen() {
                   book={book}
                   onPress={(id) => navigation.navigate('BookDetail', { bookId: id })}
                   onReadPress={
-                    book.digital_file_uri
+                    book.digital_file_uri || book.cloud_file_url
                       ? (id) => navigation.navigate('BookReader', { bookId: id })
                       : undefined
                   }
@@ -447,7 +449,19 @@ export function ShelvesScreen() {
             </View>
           ) : undefined
         }
-        contentContainerStyle={{ paddingVertical: 10, paddingBottom: 90 }}
+        ListEmptyComponent={
+          books.length === 0 ? (
+            <View style={{ alignItems: 'center', marginTop: 48, gap: 8, paddingHorizontal: 24 }}>
+              <Ionicons name="folder-open-outline" size={44} color={theme.textMuted} />
+              <Text style={{ color: theme.textMuted, fontSize: 14, textAlign: 'center' }}>
+                {searchQuery.trim()
+                  ? `No shelves matching "${searchQuery.trim()}".`
+                  : 'No sub-shelves or books here yet.'}
+              </Text>
+            </View>
+          ) : undefined
+        }
+        contentContainerStyle={{ paddingVertical: 10, paddingBottom: 90 + insets.bottom }}
       />
 
       {currentParentId > 0 ? (
@@ -467,7 +481,10 @@ export function ShelvesScreen() {
       </TouchableOpacity>
 
       <Modal visible={modalOpen} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.modalBackdrop}
+        >
           <View style={[styles.modalCard, { backgroundColor: theme.card }]}>
             <Text style={[styles.modalTitle, { color: theme.text }]}>New Shelf</Text>
             <TextInput
@@ -489,7 +506,7 @@ export function ShelvesScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

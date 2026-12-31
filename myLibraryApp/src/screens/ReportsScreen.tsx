@@ -94,22 +94,27 @@ export function ReportsScreen() {
     }, [loadReports])
   );
 
-  const maxCount = Math.max(1, ...rows.map((r) => r.bookCount));
+  const maxCount =
+    dimension === 'spend'
+      ? Math.max(1, ...rows.map((r) => r.totalValue))
+      : Math.max(1, ...rows.map((r) => r.bookCount));
   const softMb = summary ? (summary.totalSoftCopyBytes / (1024 * 1024)).toFixed(1) : '0';
 
   const handleExportPdf = () => {
     const title = `Library Report by ${dimension.toUpperCase()}`;
+    const countCol = dimension === 'trends' ? 'Pages' : 'Books';
     exportReportAsPdf(
       title,
-      ['Name', 'Books', 'Soft Copies', 'Total Value (₹)'],
+      ['Name', countCol, 'Soft Copies', 'Total Value (₹)'],
       rows.map((r) => [r.label, r.bookCount, r.softCopyCount, r.totalValue.toFixed(0)])
     );
   };
 
   const handleExportCsv = () => {
+    const countCol = dimension === 'trends' ? 'Pages' : 'Books';
     exportReportAsCsv(
       `library_${dimension}_report`,
-      ['Name', 'Books', 'Soft Copies', 'Total Value (INR)'],
+      ['Name', countCol, 'Soft Copies', 'Total Value (INR)'],
       rows.map((r) => [r.label, r.bookCount, r.softCopyCount, r.totalValue.toFixed(2)])
     );
   };
@@ -122,7 +127,7 @@ export function ReportsScreen() {
       </GlossyHeroBanner>
       <ScrollView
         style={[styles.container, { marginTop: -48, zIndex: 2 }]}
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 4, paddingBottom: 40 }}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 4, paddingBottom: 90 + insets.bottom }}
         refreshControl={
           <RefreshControl
             refreshing={loading}
@@ -214,26 +219,63 @@ export function ReportsScreen() {
           <Text style={{ color: theme.textMuted, textAlign: 'center', padding: 20 }}>No data yet.</Text>
         ) : (
           <>
-            {rows.slice(0, visibleCount).map((row, idx) => (
-              <View key={`${row.label}-${idx}`} style={[styles.barRow, { borderColor: theme.border }]}>
-                <View style={styles.barHeader}>
-                  <Text style={[styles.barLabel, { color: theme.text }]} numberOfLines={1}>
-                    {row.label}
-                  </Text>
-                  <Text style={[styles.barVal, { color: theme.textMuted }]}>
-                    {row.bookCount} books {row.totalValue > 0 ? `• ₹${Math.round(row.totalValue)}` : ''}
-                  </Text>
+            {rows.slice(0, visibleCount).map((row, idx) => {
+              const barValue = dimension === 'spend' ? row.totalValue : row.bookCount;
+              const unitLabel = dimension === 'trends' ? 'pages' : row.bookCount === 1 ? 'book' : 'books';
+              const rankBg =
+                idx === 0
+                  ? '#FEF3C7'
+                  : idx === 1
+                    ? '#E2E8F0'
+                    : idx === 2
+                      ? '#FFEDD5'
+                      : theme.cardAlt;
+              const rankColor =
+                idx === 0
+                  ? '#B45309'
+                  : idx === 1
+                    ? '#475569'
+                    : idx === 2
+                      ? '#C2410C'
+                      : theme.textMuted;
+              return (
+                <View key={`${row.label}-${idx}`} style={[styles.barRow, { borderColor: theme.border }]}>
+                  <View style={styles.barHeader}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: 8 }}>
+                      <View
+                        style={{
+                          minWidth: 22,
+                          height: 20,
+                          borderRadius: 6,
+                          paddingHorizontal: 5,
+                          backgroundColor: rankBg,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Text style={{ fontSize: 10, fontWeight: '800', color: rankColor }}>
+                          {idx + 1}
+                        </Text>
+                      </View>
+                      <Text style={[styles.barLabel, { color: theme.text, marginRight: 0 }]} numberOfLines={1}>
+                        {row.label}
+                      </Text>
+                    </View>
+                    <Text style={[styles.barVal, { color: theme.textMuted }]}>
+                      {row.bookCount} {unitLabel} {row.totalValue > 0 ? `• ₹${Math.round(row.totalValue).toLocaleString()}` : ''}
+                    </Text>
+                  </View>
+                  <View style={[styles.track, { backgroundColor: theme.cardAlt }]}>
+                    <View
+                      style={[
+                        styles.fill,
+                        { backgroundColor: theme.primary, width: `${Math.max(4, (barValue / maxCount) * 100)}%` },
+                      ]}
+                    />
+                  </View>
                 </View>
-                <View style={[styles.track, { backgroundColor: theme.cardAlt }]}>
-                  <View
-                    style={[
-                      styles.fill,
-                      { backgroundColor: theme.primary, width: `${Math.max(4, (row.bookCount / maxCount) * 100)}%` },
-                    ]}
-                  />
-                </View>
-              </View>
-            ))}
+              );
+            })}
             {visibleCount < rows.length ? (
               <TouchableOpacity
                 onPress={() => setVisibleCount((c) => c + 30)}

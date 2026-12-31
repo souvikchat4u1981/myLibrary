@@ -47,6 +47,7 @@ export function LibraryScreen() {
   const [currentlyReading, setCurrentlyReading] = useState<Book[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
 
   const [history, setHistory] = useState<string[]>([]);
@@ -62,6 +63,7 @@ export function LibraryScreen() {
   const scrollStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadedCountRef = useRef(PAGE_SIZE);
   const isFirstFocusRef = useRef(true);
+  const isFirstFilterEffectRef = useRef(true);
 
   const loadBooks = useCallback(
     async (reset = true, customFilters?: BookFilters, customQuery?: string, silentRefresh = false) => {
@@ -105,6 +107,10 @@ export function LibraryScreen() {
   );
 
   useEffect(() => {
+    if (isFirstFilterEffectRef.current) {
+      isFirstFilterEffectRef.current = false;
+      return;
+    }
     const timer = setTimeout(() => {
       loadBooks(true, filters, query);
       if (query.trim().length >= 2) {
@@ -142,11 +148,13 @@ export function LibraryScreen() {
         book={item}
         variant={viewMode}
         onPress={handleOpenBook}
-        onReadPress={item.digital_file_uri ? handleReadBook : undefined}
+        onReadPress={item.digital_file_uri || item.cloud_file_url ? handleReadBook : undefined}
       />
     ),
     [handleOpenBook, handleReadBook, viewMode]
   );
+
+  const hasAdvancedFilters = Boolean(filters.genre || filters.language);
 
   const activeChipStyle = { backgroundColor: theme.primary, borderColor: theme.primary };
   const idleChipStyle = { backgroundColor: theme.card, borderColor: theme.border };
@@ -173,6 +181,21 @@ export function LibraryScreen() {
             </TouchableOpacity>
             <TouchableOpacity onPress={() => setFilterModalVisible(true)} style={styles.heroIconBtn}>
               <Ionicons name="options-outline" size={20} color="#FFF" />
+              {hasAdvancedFilters ? (
+                <View
+                  style={{
+                    position: 'absolute',
+                    top: 6,
+                    right: 6,
+                    width: 8,
+                    height: 8,
+                    borderRadius: 4,
+                    backgroundColor: '#FDE047',
+                    borderWidth: 1,
+                    borderColor: theme.primary,
+                  }}
+                />
+              ) : null}
             </TouchableOpacity>
           </View>
         </View>
@@ -382,8 +405,13 @@ export function LibraryScreen() {
           }}
           refreshControl={
             <RefreshControl
-              refreshing={loading}
-              onRefresh={() => loadBooks(true, undefined, undefined, false)}
+              refreshing={refreshing}
+              onRefresh={async () => {
+                setRefreshing(true);
+                await loadBooks(true, undefined, undefined, true);
+                searchBooks({ readingStatus: 'reading' }, 8, 0).then((r) => setCurrentlyReading(r.items));
+                setRefreshing(false);
+              }}
               tintColor={theme.primary}
               colors={[theme.primary]}
             />
@@ -495,7 +523,7 @@ export function LibraryScreen() {
               </Text>
             </View>
           }
-          contentContainerStyle={{ paddingBottom: 90 }}
+          contentContainerStyle={{ paddingBottom: 90 + insets.bottom }}
         />
       )}
 

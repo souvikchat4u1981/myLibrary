@@ -1,5 +1,6 @@
 import { getDatabase } from '../db/database';
 import type { BookNote, ReadingLogEntry } from '../types/library';
+import { getLocalDateString } from '../utils/dateUtils';
 
 export interface ReadingStats {
   streakDays: number;
@@ -174,7 +175,7 @@ export async function addReadingLog(entry: {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       entry.book_id,
-      entry.reading_date ?? new Date().toISOString().slice(0, 10),
+      entry.reading_date ?? getLocalDateString(),
       entry.status,
       entry.notes ?? null,
       pages,
@@ -305,7 +306,7 @@ export async function getReadingStats(): Promise<ReadingStats> {
   const dailyGoalRow = await db.getFirstAsync<{ config_value: string }>(
     "SELECT config_value FROM configurations WHERE config_name = 'daily_pages_goal' LIMIT 1"
   );
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getLocalDateString();
   const todayRow = await db.getFirstAsync<{ pages: number }>(
     'SELECT COALESCE(SUM(pages_read), 0) as pages FROM reading_log WHERE reading_date LIKE ?',
     [`${todayStr}%`]
@@ -322,11 +323,11 @@ export async function getReadingStats(): Promise<ReadingStats> {
   if (dateRows.length > 0) {
     const dateSet = new Set(dateRows.map((r) => r.d));
     const cursor = new Date();
-    const todayStr = cursor.toISOString().slice(0, 10);
+    const todayStr = getLocalDateString(cursor);
     if (!dateSet.has(todayStr)) {
       cursor.setDate(cursor.getDate() - 1);
     }
-    while (dateSet.has(cursor.toISOString().slice(0, 10))) {
+    while (dateSet.has(getLocalDateString(cursor))) {
       streakDays++;
       cursor.setDate(cursor.getDate() - 1);
     }

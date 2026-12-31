@@ -307,7 +307,7 @@ export function SettingsScreen() {
       </GlossyHeroBanner>
       <ScrollView
         style={[styles.container, { marginTop: -48, zIndex: 2 }]}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 40 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 120 + insets.bottom }}
       >
       <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
         <View style={styles.row}>

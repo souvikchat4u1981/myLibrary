@@ -58,6 +58,7 @@ import { exportReportAsPdf } from '../services/reportService';
 import type { Book, BookNote, BorrowRecord, ReadingLogEntry } from '../types/library';
 import { QuoteCardTheme, scanTextFromBookPage, shareAestheticQuoteCard } from '../utils/quoteAndOcr';
 import { getBookCoverUri } from '../utils/mediaPaths';
+import { getLocalDateString } from '../utils/dateUtils';
 
 type ActivityTab = 'calendar' | 'toread' | 'stats' | 'timer' | 'notes' | 'borrows';
 
@@ -117,7 +118,7 @@ export function ActivityScreen() {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [selectedDate, setSelectedDate] = useState(() => getLocalDateString());
   const [logViewScope, setLogViewScope] = useState<'day' | 'month' | 'year'>('day');
   const [logSearchQuery, setLogSearchQuery] = useState('');
   const [logs, setLogs] = useState<ReadingLogEntry[]>([]);
@@ -151,7 +152,7 @@ export function ActivityScreen() {
   const [borrowBook, setBorrowBook] = useState<Book | null>(null);
   const [borrowBookName, setBorrowBookName] = useState('');
   const [borrowBy, setBorrowBy] = useState('');
-  const [borrowDate, setBorrowDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [borrowDate, setBorrowDate] = useState(() => getLocalDateString());
   const [returnDate, setReturnDate] = useState('');
   const [borrowReturned, setBorrowReturned] = useState(false);
   const [borrowComment, setBorrowComment] = useState('');
@@ -163,7 +164,7 @@ export function ActivityScreen() {
   const [logBookName, setLogBookName] = useState('');
   const [logPublisher, setLogPublisher] = useState('');
   const [logTotalPages, setLogTotalPages] = useState('');
-  const [logDate, setLogDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [logDate, setLogDate] = useState(() => getLocalDateString());
   const [logStatus, setLogStatus] = useState<'To Read' | 'Reading' | 'Completed' | 'On Hold' | 'Gave Up'>('Reading');
   const [pagesRead, setPagesRead] = useState('');
   const [logNotes, setLogNotes] = useState('');
@@ -364,7 +365,7 @@ export function ActivityScreen() {
       setBorrowBook(book);
       setBorrowBookName(book.book_name);
       setBorrowBy('');
-      setBorrowDate(new Date().toISOString().slice(0, 10));
+      setBorrowDate(getLocalDateString());
       setReturnDate('');
       setBorrowReturned(false);
       setBorrowComment('');
@@ -659,7 +660,7 @@ export function ActivityScreen() {
       </GlassSurface>
 
       {tab === 'calendar' ? (
-        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 90 }}>
+        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 90 + insets.bottom }}>
           {/* Reading Stats & Goal Banner */}
           {stats ? (
             <View style={[styles.statsCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
@@ -991,11 +992,24 @@ export function ActivityScreen() {
                   <Ionicons name="create-outline" size={18} color={theme.primary} />
                 </TouchableOpacity>
                 <TouchableOpacity
-                  onPress={async () => {
-                    setLogs((prev) => prev.filter((l) => l.reading_id !== item.reading_id));
-                    await deleteReadingLog(item.reading_id);
-                    await loadAll();
-                  }}
+                  onPress={() =>
+                    Alert.alert(
+                      'Delete Log',
+                      `Delete this reading log for "${item.book_name || `Book #${item.book_id}`}"?`,
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Delete',
+                          style: 'destructive',
+                          onPress: async () => {
+                            setLogs((prev) => prev.filter((l) => l.reading_id !== item.reading_id));
+                            await deleteReadingLog(item.reading_id);
+                            await loadAll();
+                          },
+                        },
+                      ]
+                    )
+                  }
                   style={{ padding: 4 }}
                 >
                   <Ionicons name="trash-outline" size={18} color={theme.danger} />
@@ -1053,7 +1067,7 @@ export function ActivityScreen() {
                 <TouchableOpacity
                   onPress={async () => {
                     await updateReadingLog(item.reading_id, {
-                      reading_date: new Date().toISOString().slice(0, 10),
+                      reading_date: getLocalDateString(),
                       status: 'Reading',
                       pages_read: 0,
                       notes: item.notes ?? null,
@@ -1094,7 +1108,7 @@ export function ActivityScreen() {
       ) : null}
 
       {tab === 'stats' && detailedStats ? (
-        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 90 }}>
+        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 90 + insets.bottom }}>
           {/* Period Switcher */}
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -1302,7 +1316,7 @@ export function ActivityScreen() {
       ) : null}
 
       {tab === 'timer' ? (() => {
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = getLocalDateString();
         const curMonthStr = todayStr.slice(0, 7);
         const curYearStr = todayStr.slice(0, 4);
         const tq = timerSessionQuery.trim().toLowerCase();

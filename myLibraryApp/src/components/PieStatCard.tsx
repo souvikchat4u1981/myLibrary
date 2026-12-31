@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Circle, Path, Text as SvgText } from 'react-native-svg';
 import { useTheme } from '../context/ThemeContext';
 import type { StatSlice } from '../services/readingLogService';
 import { ELEVATION } from '../theme/tokens';
@@ -73,25 +73,51 @@ export function PieStatCard({ title, data, onPress }: Props) {
                 );
               })
             )}
+            <Circle cx={60} cy={60} r={30} fill={theme.card} />
+            <SvgText
+              x={60}
+              y={58}
+              textAnchor="middle"
+              fill={theme.text}
+              fontSize="15"
+              fontWeight="800"
+            >
+              {total > 999 ? `${(total / 1000).toFixed(1)}k` : String(total)}
+            </SvgText>
+            <SvgText
+              x={60}
+              y={71}
+              textAnchor="middle"
+              fill={theme.textMuted}
+              fontSize="8.5"
+              fontWeight="600"
+            >
+              total
+            </SvgText>
           </Svg>
 
           <View style={styles.legend}>
-            {top.map((slice, idx) => (
-              <View key={`${slice.label}-${idx}`} style={styles.legendRow}>
-                <View
-                  style={[
-                    styles.legendBar,
-                    { backgroundColor: PIE_PALETTE[idx % PIE_PALETTE.length] },
-                  ]}
-                />
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.legendLabel, { color: theme.text }]} numberOfLines={1}>
-                    {slice.label}
-                  </Text>
-                  <Text style={[styles.legendVal, { color: theme.textMuted }]}>{slice.value}</Text>
+            {top.map((slice, idx) => {
+              const pct = Math.round((slice.value / total) * 100);
+              return (
+                <View key={`${slice.label}-${idx}`} style={styles.legendRow}>
+                  <View
+                    style={[
+                      styles.legendBar,
+                      { backgroundColor: PIE_PALETTE[idx % PIE_PALETTE.length] },
+                    ]}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.legendLabel, { color: theme.text }]} numberOfLines={1}>
+                      {slice.label}
+                    </Text>
+                    <Text style={[styles.legendVal, { color: theme.textMuted }]}>
+                      {slice.value} • {pct}%
+                    </Text>
+                  </View>
                 </View>
-              </View>
-            ))}
+              );
+            })}
           </View>
         </View>
       )}
