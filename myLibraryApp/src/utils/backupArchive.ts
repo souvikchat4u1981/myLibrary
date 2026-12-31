@@ -4,6 +4,17 @@ import { inflateSync, strFromU8 } from 'fflate';
 import { exportDatabaseAsJson, getDatabase, importPayloadIntoDb } from '../db/database';
 import { AUTHOR_IMAGES_DIR, BOOK_IMAGES_DIR, SOFTCOPY_DIR } from './mediaPaths';
 
+export interface BackupControl {
+  cancelled: boolean;
+}
+
+export class BackupCancelledError extends Error {
+  constructor() {
+    super('Backup operation cancelled.');
+    this.name = 'BackupCancelledError';
+  }
+}
+
 async function ensureDir(dir: string) {
   const info = await FileSystem.getInfoAsync(dir);
   if (!info.exists) {
@@ -196,13 +207,22 @@ class StreamingZipWriter {
 
     this.handle.close();
   }
+
+  close() {
+    try {
+      this.handle.close();
+    } catch {
+      // Ignore already-closed handle
+    }
+  }
 }
 
 async function addFolderStreaming(
   writer: StreamingZipWriter,
   zipPrefix: string,
   dirUri: string,
-  onProgress?: (done: number, total: number) => void
+  onProgress?: (done: number, total: number) => void,
+  control?: BackupControl
 ): Promise<number> {
   const info = await FileSystem.getInfoAsync(dirUri);
   if (!info.exists) return 0;
@@ -210,6 +230,7 @@ async function addFolderStreaming(
   const files = await FileSystem.readDirectoryAsync(dirUri);
   let count = 0;
   for (let i = 0; i < files.length; i++) {
+    if (control?.cancelled) throw new BackupCancelledError();
     const name = files[i];
     try {
       await writer.addFileUri(`${zipPrefix}/${name}`, `${dirUri}${name}`);
@@ -217,7 +238,8 @@ async function addFolderStreaming(
       if (i % 25 === 0 || i === files.length - 1) {
         onProgress?.(i + 1, files.length);
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof BackupCancelledError) throw err;
       // Skip unreadable entries
     }
   }
@@ -236,48 +258,61 @@ export async function createDatabaseJsonBackup(
 
 export async function createFullBackupZip(
   includeSoftCopies = false,
-  onProgress?: (msg: string) => void
+  onProgress?: (msg: string) => void,
+  control?: BackupControl
 ): Promise<{ uri: string; imageCount: number; softCopyCount: number }> {
   onProgress?.('Exporting database...');
   const dbJson = await exportDatabaseAsJson();
+  if (control?.cancelled) throw new BackupCancelledError();
   const dbBytes = utf8Encode(JSON.stringify(dbJson));
 
   const outFile = new File(Paths.cache, `mylibrary_full_backup_${Date.now()}.zip`);
   const writer = new StreamingZipWriter(outFile);
 
-  await writer.addBytes('database.json', dbBytes);
+  try {
+    await writer.addBytes('database.json', dbBytes);
+    if (control?.cancelled) throw new BackupCancelledError();
 
-  onProgress?.('Packing book cover images...');
-  const bookImgCount = await addFolderStreaming(
-    writer,
-    'media/bookImages',
-    BOOK_IMAGES_DIR,
-    (done, total) => onProgress?.(`Packing book covers (${done}/${total})...`)
-  );
-
-  onProgress?.('Packing author/shelf images...');
-  const authorImgCount = await addFolderStreaming(
-    writer,
-    'media/authorImage',
-    AUTHOR_IMAGES_DIR,
-    (done, total) => onProgress?.(`Packing author images (${done}/${total})...`)
-  );
-
-  let softCopyCount = 0;
-  if (includeSoftCopies) {
-    onProgress?.('Packing EPUB / PDF soft copies...');
-    softCopyCount = await addFolderStreaming(
+    onProgress?.('Packing book cover images...');
+    const bookImgCount = await addFolderStreaming(
       writer,
-      'media/books',
-      SOFTCOPY_DIR,
-      (done, total) => onProgress?.(`Packing soft copies (${done}/${total})...`)
+      'media/bookImages',
+      BOOK_IMAGES_DIR,
+      (done, total) => onProgress?.(`Packing book covers (${done}/${total})...`),
+      control
     );
+
+    onProgress?.('Packing author/shelf images...');
+    const authorImgCount = await addFolderStreaming(
+      writer,
+      'media/authorImage',
+      AUTHOR_IMAGES_DIR,
+      (done, total) => onProgress?.(`Packing author images (${done}/${total})...`),
+      control
+    );
+
+    let softCopyCount = 0;
+    if (includeSoftCopies) {
+      onProgress?.('Packing EPUB / PDF soft copies...');
+      softCopyCount = await addFolderStreaming(
+        writer,
+        'media/books',
+        SOFTCOPY_DIR,
+        (done, total) => onProgress?.(`Packing soft copies (${done}/${total})...`),
+        control
+      );
+    }
+
+    if (control?.cancelled) throw new BackupCancelledError();
+    onProgress?.('Finalizing .zip archive...');
+    await writer.finalize();
+
+    return { uri: outFile.uri, imageCount: bookImgCount + authorImgCount, softCopyCount };
+  } catch (err) {
+    writer.close();
+    FileSystem.deleteAsync(outFile.uri, { idempotent: true }).catch(() => {});
+    throw err;
   }
-
-  onProgress?.('Finalizing .zip archive...');
-  await writer.finalize();
-
-  return { uri: outFile.uri, imageCount: bookImgCount + authorImgCount, softCopyCount };
 }
 
 interface CentralEntry {
@@ -378,7 +413,8 @@ async function readZipEntryBytes(
 export async function restoreBackupArchive(
   fileUri: string,
   fileName: string,
-  onProgress?: (msg: string) => void
+  onProgress?: (msg: string) => void,
+  control?: BackupControl
 ): Promise<{ restoredImages: number; restoredBooks: number }> {
   const lower = fileName.toLowerCase();
 
@@ -426,6 +462,7 @@ export async function restoreBackupArchive(
     let restoredImages = 0;
     let restoredBooks = 0;
     for (let i = 0; i < entries.length; i++) {
+      if (control?.cancelled) throw new BackupCancelledError();
       const entry = entries[i];
       if (i % 25 === 0 || i === entries.length - 1) {
         onProgress?.(`Restoring files (${i + 1}/${entries.length})...`);

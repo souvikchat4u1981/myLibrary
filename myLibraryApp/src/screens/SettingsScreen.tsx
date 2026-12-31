@@ -25,6 +25,8 @@ import { GlossyHeroBanner } from '../components/GlassSurface';
 import { THEME_COLORS } from '../theme/colors';
 import { clearAllData } from '../db/database';
 import {
+  BackupCancelledError,
+  BackupControl,
   createDatabaseJsonBackup,
   createFullBackupZip,
   restoreBackupArchive,
@@ -58,6 +60,7 @@ export function SettingsScreen() {
   const [backupProgressMode, setBackupProgressMode] = useState<'export' | 'restore' | null>(null);
   const [canCancelImport, setCanCancelImport] = useState(false);
   const importControlRef = useRef<ImportControl>({ cancelled: false });
+  const backupControlRef = useRef<BackupControl>({ cancelled: false });
   const [includeSoftCopiesInBackup, setIncludeSoftCopiesInBackup] = useState(false);
 
   const [ghModalOpen, setGhModalOpen] = useState(false);
@@ -94,9 +97,11 @@ export function SettingsScreen() {
     try {
       setBusy(true);
       setBackupProgressMode('export');
+      backupControlRef.current = { cancelled: false };
       const { uri, imageCount, softCopyCount } = await createFullBackupZip(
         includeSoftCopiesInBackup,
-        setProgressText
+        setProgressText,
+        backupControlRef.current
       );
       setBackupProgressMode(null);
       await Sharing.shareAsync(uri, {
@@ -108,7 +113,11 @@ export function SettingsScreen() {
         `Exported database + ${imageCount} images${softCopyCount > 0 ? ` + ${softCopyCount} soft copies` : ''}.`
       );
     } catch (e: any) {
-      Alert.alert('Backup Error', e?.message ?? 'Failed to export backup.');
+      if (e instanceof BackupCancelledError) {
+        Alert.alert('Cancelled', 'Backup export was cancelled.');
+      } else {
+        Alert.alert('Backup Error', e?.message ?? 'Failed to export backup.');
+      }
     } finally {
       setBackupProgressMode(null);
       setBusy(false);
@@ -145,18 +154,24 @@ export function SettingsScreen() {
       if (res.canceled || !res.assets?.length) return;
       setBusy(true);
       setBackupProgressMode('restore');
+      backupControlRef.current = { cancelled: false };
       const asset = res.assets[0];
       const { restoredImages, restoredBooks } = await restoreBackupArchive(
         asset.uri,
         asset.name,
-        setProgressText
+        setProgressText,
+        backupControlRef.current
       );
       Alert.alert(
         'Restored',
         `Database restored${restoredImages > 0 ? `, ${restoredImages} images` : ''}${restoredBooks > 0 ? `, ${restoredBooks} soft copies` : ''}.`
       );
     } catch (e: any) {
-      Alert.alert('Restore Error', e?.message ?? 'Invalid backup file.');
+      if (e instanceof BackupCancelledError) {
+        Alert.alert('Cancelled', 'Backup restore was cancelled.');
+      } else {
+        Alert.alert('Restore Error', e?.message ?? 'Invalid backup file.');
+      }
     } finally {
       setBackupProgressMode(null);
       setBusy(false);
@@ -858,6 +873,18 @@ export function SettingsScreen() {
                 </View>
               );
             })()}
+            <TouchableOpacity
+              onPress={() => {
+                backupControlRef.current.cancelled = true;
+                setProgressText('Cancelling...');
+              }}
+              style={[styles.outlineBtn, { borderColor: theme.danger, marginTop: 14, width: '100%' }]}
+            >
+              <Ionicons name="close-circle-outline" size={18} color={theme.danger} />
+              <Text style={{ color: theme.danger, fontWeight: '700' }}>
+                Cancel {backupProgressMode === 'export' ? 'Backup' : 'Restore'}
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>

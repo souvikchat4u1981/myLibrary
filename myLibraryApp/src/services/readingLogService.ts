@@ -671,6 +671,10 @@ export async function getDetailedReadingStats(
     }
   }
 
+  for (const bookId of finishedMap.keys()) {
+    readingMap.delete(bookId);
+  }
+
   const byBook: StatSlice[] = Array.from(curBookPages.entries())
     .filter(([, pages]) => pages > 0)
     .map(([bookId, pages]) => ({
