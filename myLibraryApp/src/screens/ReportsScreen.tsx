@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
-import { ELEVATION } from '../theme/tokens';
+import { ELEVATION, TOUCH } from '../theme/tokens';
 import { GlossyHeroBanner } from '../components/GlassSurface';
 import { ScalePressable } from '../components/ScalePressable';
 import {
@@ -127,7 +127,7 @@ export function ReportsScreen() {
       </GlossyHeroBanner>
       <ScrollView
         style={[styles.container, { marginTop: -48, zIndex: 2 }]}
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 4, paddingBottom: 90 + insets.bottom }}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 4, paddingBottom: 110 + insets.bottom }}
         refreshControl={
           <RefreshControl
             refreshing={loading}
@@ -153,10 +153,10 @@ export function ReportsScreen() {
               {rewind.year} ANNUAL REWIND
             </Text>
             <View style={{ flexDirection: 'row', gap: 10 }}>
-              <TouchableOpacity onPress={() => setRewindYear((y) => y - 1)}>
+              <TouchableOpacity onPress={() => setRewindYear((y) => y - 1)} hitSlop={TOUCH.hitSlop}>
                 <Text style={{ color: theme.primary, fontWeight: '800', fontSize: 14 }}>‹ {rewindYear - 1}</Text>
               </TouchableOpacity>
-              <TouchableOpacity onPress={() => setRewindYear((y) => y + 1)}>
+              <TouchableOpacity onPress={() => setRewindYear((y) => y + 1)} hitSlop={TOUCH.hitSlop}>
                 <Text style={{ color: theme.primary, fontWeight: '800', fontSize: 14 }}>{rewindYear + 1} ›</Text>
               </TouchableOpacity>
             </View>

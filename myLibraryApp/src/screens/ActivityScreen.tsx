@@ -722,6 +722,7 @@ export function ActivityScreen() {
             <View style={styles.monthHeader}>
               <TouchableOpacity
                 onPress={() => setMonthCursor(new Date(year, month - 1, 1))}
+                hitSlop={TOUCH.hitSlop}
                 style={{ padding: 6 }}
               >
                 <Ionicons name="chevron-back" size={20} color={theme.text} />
@@ -731,6 +732,7 @@ export function ActivityScreen() {
               </Text>
               <TouchableOpacity
                 onPress={() => setMonthCursor(new Date(year, month + 1, 1))}
+                hitSlop={TOUCH.hitSlop}
                 style={{ padding: 6 }}
               >
                 <Ionicons name="chevron-forward" size={20} color={theme.text} />
@@ -988,7 +990,7 @@ export function ActivityScreen() {
                     </View>
                   ) : null}
                 </View>
-                <TouchableOpacity onPress={() => openEditLog(item)} style={{ padding: 4 }}>
+                <TouchableOpacity onPress={() => openEditLog(item)} hitSlop={TOUCH.hitSlop} style={{ padding: 4 }}>
                   <Ionicons name="create-outline" size={18} color={theme.primary} />
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -1010,6 +1012,7 @@ export function ActivityScreen() {
                       ]
                     )
                   }
+                  hitSlop={TOUCH.hitSlop}
                   style={{ padding: 4 }}
                 >
                   <Ionicons name="trash-outline" size={18} color={theme.danger} />
@@ -1024,7 +1027,7 @@ export function ActivityScreen() {
         <FlatList
           data={toReadList}
           keyExtractor={(item) => String(item.reading_id)}
-          contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
+          contentContainerStyle={{ padding: 14, paddingBottom: 110 + insets.bottom }}
           ListHeaderComponent={
             <TouchableOpacity
               onPress={() => openBookPicker('toread')}
@@ -1339,7 +1342,7 @@ export function ActivityScreen() {
           <FlatList
             data={filteredSessions}
             keyExtractor={(s) => `ts-${s.reading_id}`}
-            contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
+            contentContainerStyle={{ padding: 14, paddingBottom: 110 + insets.bottom }}
             initialNumToRender={15}
             maxToRenderPerBatch={15}
             windowSize={5}
@@ -1543,7 +1546,7 @@ export function ActivityScreen() {
           <FlatList
             data={notes}
             keyExtractor={(item) => String(item.note_id)}
-            contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
+            contentContainerStyle={{ padding: 14, paddingBottom: 110 + insets.bottom }}
             ListHeaderComponent={
               <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
                 <TouchableOpacity
@@ -1632,7 +1635,7 @@ export function ActivityScreen() {
           <FlatList
             data={borrows}
             keyExtractor={(item) => String(item.borrow_id)}
-            contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
+            contentContainerStyle={{ padding: 14, paddingBottom: 110 + insets.bottom }}
             renderItem={({ item }) => (
               <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
                 <View style={{ flex: 1 }}>

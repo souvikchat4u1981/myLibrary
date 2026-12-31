@@ -75,6 +75,27 @@ export function BookReaderScreen() {
           setCachedCloudUri(fileUriToRead);
         }
 
+        const MAX_INLINE_BYTES = 25 * 1024 * 1024;
+        const sizeInfo = await FileSystem.getInfoAsync(fileUriToRead);
+        if (sizeInfo.exists && typeof (sizeInfo as any).size === 'number' && (sizeInfo as any).size > MAX_INLINE_BYTES) {
+          const mb = (((sizeInfo as any).size as number) / (1024 * 1024)).toFixed(1);
+          Alert.alert(
+            'Large File',
+            `This book is ${mb} MB. Opening large files inside the app can slow down Android. Open with another reader app instead?`,
+            [
+              { text: 'Cancel', style: 'cancel', onPress: () => navigation.goBack() },
+              {
+                text: 'Open Externally',
+                onPress: async () => {
+                  await Sharing.shareAsync(fileUriToRead);
+                  navigation.goBack();
+                },
+              },
+            ]
+          );
+          return;
+        }
+
         setLoadingMsg('Opening reader...');
         const base64 = await FileSystem.readAsStringAsync(fileUriToRead, {
           encoding: FileSystem.EncodingType.Base64,
@@ -238,6 +259,9 @@ function buildPdfHtml(base64: string, startPage: string): string {
     const bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
 
+    if (typeof pdfjsLib === 'undefined') {
+      document.getElementById('bar').textContent = 'Offline: PDF library could not load. Tap Open icon below.';
+    } else {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
     pdfjsLib.getDocument({ data: bytes }).promise.then(async (pdf) => {
       const container = document.getElementById('pages');
@@ -314,6 +338,7 @@ function buildPdfHtml(base64: string, startPage: string): string {
     }).catch(err => {
       document.getElementById('bar').textContent = 'Error: ' + err.message;
     });
+    }
   </script>
 </body>
 </html>`;
@@ -338,6 +363,9 @@ function buildEpubHtml(base64: string, startCfi: string): string {
     const bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
 
+    if (typeof ePub === 'undefined') {
+      document.getElementById('viewer').innerHTML = '<div style="padding:24px;font-family:sans-serif;color:#475569;text-align:center;">Offline: EPUB reader library could not load. Check internet connection.</div>';
+    } else {
     const book = ePub(bytes.buffer);
     const rendition = book.renderTo('viewer', { width: '100%', height: '100%', spread: 'none' });
 
@@ -345,7 +373,7 @@ function buildEpubHtml(base64: string, startCfi: string): string {
     rendition.themes.register('sepia', { body: { background: '#f5ecd7', color: '#3b2f2f' } });
     rendition.themes.register('dark', { body: { background: '#0f172a', color: '#e2e8f0' } });
 
-    const start = "${startCfi}";
+    const start = ${JSON.stringify(startCfi)};
     rendition.display(start || undefined);
 
     rendition.on('relocated', (loc) => {
@@ -369,6 +397,7 @@ function buildEpubHtml(base64: string, startCfi: string): string {
     }
     document.addEventListener('message', handleMsg);
     window.addEventListener('message', handleMsg);
+    }
   </script>
 </body>
 </html>`;
