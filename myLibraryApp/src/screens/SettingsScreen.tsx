@@ -44,6 +44,11 @@ import {
   saveCloudFolderUrls,
   saveSupabaseConfig,
 } from '../utils/cloudFileService';
+import {
+  CalendarCoverDisplay,
+  getCalendarCoverDisplay,
+  setCalendarCoverDisplay,
+} from '../services/readingLogService';
 
 export function SettingsScreen() {
   const { theme, isDark, toggleTheme, colorKey, setColorKey } = useTheme();
@@ -70,6 +75,7 @@ export function SettingsScreen() {
   const [driveFolderModalOpen, setDriveFolderModalOpen] = useState(false);
   const [driveFolderUrls, setDriveFolderUrls] = useState<string[]>([]);
   const [newDriveFolderUrl, setNewDriveFolderUrl] = useState('');
+  const [calendarCoverMode, setCalendarCoverMode] = useState<CalendarCoverDisplay>('both');
 
   useEffect(() => {
     getSupabaseConfig().then((cfg) => {
@@ -81,6 +87,7 @@ export function SettingsScreen() {
       }
     });
     getCloudFolderUrls().then(setDriveFolderUrls);
+    getCalendarCoverDisplay().then(setCalendarCoverMode);
   }, []);
 
   const handleExportBackup = async () => {
@@ -338,6 +345,52 @@ export function SettingsScreen() {
                   </View>
                   <Text style={{ fontSize: 10, color: active ? theme.primary : theme.textMuted, fontWeight: active ? '700' : '500' }}>
                     {c.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={{ marginTop: 14, paddingTop: 12, borderTopWidth: 0.5, borderColor: theme.border }}>
+          <Text style={[styles.title, { color: theme.text }]}>Calendar Cover Thumbnails</Text>
+          <Text style={[styles.sub, { color: theme.textMuted, marginBottom: 8 }]}>
+            Choose when cover pics appear on calendar dates. Tapping a date always shows all logs.
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {(
+              [
+                { key: 'start', label: 'Starting' },
+                { key: 'complete', label: 'Completed' },
+                { key: 'both', label: 'Both' },
+              ] as { key: CalendarCoverDisplay; label: string }[]
+            ).map((opt) => {
+              const active = calendarCoverMode === opt.key;
+              return (
+                <TouchableOpacity
+                  key={opt.key}
+                  onPress={async () => {
+                    setCalendarCoverMode(opt.key);
+                    await setCalendarCoverDisplay(opt.key);
+                  }}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 9,
+                    borderRadius: 10,
+                    alignItems: 'center',
+                    borderWidth: 1,
+                    borderColor: active ? theme.primary : theme.border,
+                    backgroundColor: active ? theme.primary : theme.cardAlt,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: active ? '#FFF' : theme.text,
+                      fontWeight: '700',
+                      fontSize: 12,
+                    }}
+                  >
+                    {opt.label}
                   </Text>
                 </TouchableOpacity>
               );

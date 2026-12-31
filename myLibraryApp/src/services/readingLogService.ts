@@ -343,6 +343,36 @@ export async function getReadingStats(): Promise<ReadingStats> {
   };
 }
 
+export type CalendarCoverDisplay = 'start' | 'complete' | 'both';
+
+export async function getCalendarCoverDisplay(): Promise<CalendarCoverDisplay> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ config_value: string }>(
+    "SELECT config_value FROM configurations WHERE config_name = 'calendar_cover_display' LIMIT 1"
+  );
+  const val = row?.config_value;
+  if (val === 'start' || val === 'complete' || val === 'both') return val;
+  return 'both';
+}
+
+export async function setCalendarCoverDisplay(mode: CalendarCoverDisplay): Promise<void> {
+  const db = await getDatabase();
+  const existing = await db.getFirstAsync<{ config_id: number }>(
+    "SELECT config_id FROM configurations WHERE config_name = 'calendar_cover_display' LIMIT 1"
+  );
+  if (existing) {
+    await db.runAsync('UPDATE configurations SET config_value = ? WHERE config_id = ?', [
+      mode,
+      existing.config_id,
+    ]);
+  } else {
+    await db.runAsync(
+      "INSERT INTO configurations (config_name, config_value) VALUES ('calendar_cover_display', ?)",
+      [mode]
+    );
+  }
+}
+
 export async function setDailyPagesGoal(goal: number): Promise<void> {
   const db = await getDatabase();
   const existing = await db.getFirstAsync<{ config_id: number }>(

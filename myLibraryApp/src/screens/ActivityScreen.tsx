@@ -31,12 +31,14 @@ import {
   addBookNote,
   addReadingLog,
   addToReadBook,
+  CalendarCoverDisplay,
   deleteBookNote,
   deleteReadingLog,
   DetailedReadingStats,
   getActiveTimerState,
   getBookCompletedInfo,
   getBookNotes,
+  getCalendarCoverDisplay,
   getDetailedReadingStats,
   getRandomBookNote,
   getReadingLogs,
@@ -125,6 +127,7 @@ export function ActivityScreen() {
   const [randomNote, setRandomNote] = useState<BookNote | null>(null);
   const [notes, setNotes] = useState<BookNote[]>([]);
   const [borrows, setBorrows] = useState<BorrowRecord[]>([]);
+  const [calendarCoverMode, setCalendarCoverMode] = useState<CalendarCoverDisplay>('both');
 
   // Timer state (wall-clock persisted so lock screen doesn't pause it)
   const [timerBook, setTimerBook] = useState<Book | null>(null);
@@ -191,7 +194,7 @@ export function ActivityScreen() {
     const daysInCurMonth = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 0).getDate();
     const daysInCurYear = monthCursor.getFullYear() % 4 === 0 ? 366 : 365;
 
-    const [mLogs, yLogs, trList, tSessions, st, rnd, allNotes, br, det] = await Promise.all([
+    const [mLogs, yLogs, trList, tSessions, st, rnd, allNotes, br, det, coverMode] = await Promise.all([
       getReadingLogs(monthPrefix),
       getReadingLogs(yearPrefix),
       getToReadList(),
@@ -205,6 +208,7 @@ export function ActivityScreen() {
         statsScope === 'month' ? prevMonthPrefix : prevYearPrefix,
         statsScope === 'month' ? daysInCurMonth : daysInCurYear
       ),
+      getCalendarCoverDisplay(),
     ]);
     setLogs(mLogs);
     setYearLogs(yLogs);
@@ -215,6 +219,7 @@ export function ActivityScreen() {
     setNotes(allNotes);
     setBorrows(br);
     setDetailedStats(det);
+    setCalendarCoverMode(coverMode);
   }, [monthPrefix, yearPrefix, monthCursor, statsScope]);
 
   useFocusEffect(
@@ -744,7 +749,14 @@ export function ActivityScreen() {
                 if (!day) return <View key={`empty-${idx}`} style={styles.dayCell} />;
                 const dateStr = `${monthPrefix}-${String(day).padStart(2, '0')}`;
                 const entries = logsByDate[dateStr] ?? [];
-                const uniqueEntries = entries.filter(
+                const thumbEntries = entries.filter((e) => {
+                  if (calendarCoverMode === 'both') return true;
+                  const st = (e.status ?? '').toLowerCase();
+                  const isComplete = st.includes('complet') || st.includes('finish');
+                  if (calendarCoverMode === 'complete') return isComplete;
+                  return !isComplete && (st.includes('read') || st.includes('start') || !st);
+                });
+                const uniqueEntries = thumbEntries.filter(
                   (e, i, arr) => arr.findIndex((x) => x.book_id === e.book_id) === i
                 );
                 const isSelected = dateStr === selectedDate;
